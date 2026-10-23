@@ -1350,18 +1350,14 @@ function DokumentyView({pracownicy, dokumenty, reload}){
 
       {/* Panel dodawania */}
       <Card>
-        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:(showForm||editingDoc)?16:0}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:showForm?16:0}}>
           <div style={{fontWeight:700,fontSize:15,color:C.text}}>📂 Dokumenty kadrowe</div>
-          {!showForm&&!editingDoc&&(
-            <Btn small onClick={()=>setShowForm(true)}>+ Dodaj dokument</Btn>
+          {!showForm&&(
+            <Btn small onClick={()=>{setShowForm(true);setEditingDoc(null);}}>+ Dodaj dokument</Btn>
           )}
         </div>
         {(showForm)&&(
           <DokumentForm pracownicy={pracBezAdmin} onSave={saveDoc} onCancel={()=>setShowForm(false)} saving={saving}/>
-        )}
-        {editingDoc&&(
-          <DokumentForm pracownicy={pracBezAdmin} onSave={saveDoc}
-            onCancel={()=>setEditingDoc(null)} editData={editingDoc} saving={saving}/>
         )}
       </Card>
 
@@ -1390,6 +1386,13 @@ function DokumentyView({pracownicy, dokumenty, reload}){
               <div style={{display:"flex",flexDirection:"column",gap:8}}>
                 {docs.map(d=>{
                   const typ=DOK_TYP_MAP[d.typ]||{label:d.typ,color:"#f1f5f9",text:C.text,border:C.border};
+                  if(editingDoc&&editingDoc.id===d.id) return (
+                    <div key={d.id} ref={el=>el&&!el.dataset.sc&&(el.dataset.sc="1",el.scrollIntoView({behavior:"smooth",block:"center"}))}
+                      style={{padding:14,borderRadius:10,background:"#fff",border:`2px solid ${C.primary}`}}>
+                      <DokumentForm key={d.id} pracownicy={pracBezAdmin} onSave={saveDoc}
+                        onCancel={()=>setEditingDoc(null)} editData={editingDoc} saving={saving}/>
+                    </div>
+                  );
                   return (
                     <div key={d.id} style={{display:"flex",alignItems:"center",justifyContent:"space-between",
                       flexWrap:"wrap",gap:8,padding:"10px 12px",borderRadius:10,
