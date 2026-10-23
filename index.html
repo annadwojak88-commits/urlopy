@@ -1,0 +1,1530 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Urlopy</title>
+  <script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel">
+const { useState, useEffect } = React;
+
+const SUPABASE_URL = "https://nouivrdvkpulsmwtgkds.supabase.co";
+const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5vdWl2cmR2a3B1bHNtd3Rna2RzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODExMDEyNzgsImV4cCI6MjA5NjY3NzI3OH0.hIACmH99D1jln2ByBJq70u35-ov9MjgDXuaBYLoubw4";
+
+const api = async (path, options = {}) => {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
+    headers: {
+      "apikey": SUPABASE_KEY,
+      "Authorization": `Bearer ${SUPABASE_KEY}`,
+      "Content-Type": "application/json",
+      "Prefer": options.prefer || "return=representation",
+      ...options.headers,
+    },
+    ...options,
+  });
+  if (!res.ok) { const err = await res.text(); throw new Error(err); }
+  const text = await res.text();
+  return text ? JSON.parse(text) : null;
+};
+
+const db = {
+  getPracownicy: () => api("pracownicy?select=*&order=imie"),
+  getUrlopy: () => api("urlopy?select=*&order=od"),
+  getLimity: () => api("limity_urlopu?select=*"),
+  getDokumenty: () => api("dokumenty_pracownika?select=*&order=data_od.desc"),
+  setLimit: (prac_id, rok, limit_dni, limit_zalegly=0, limit_dziecko=0) => api("limity_urlopu", {
+    method: "POST",
+    prefer: "resolution=merge-duplicates,return=representation",
+    body: JSON.stringify({prac_id, rok, limit_dni, limit_zalegly, limit_dziecko}),
+  }),
+  addUrłop: (data) => api("urlopy", { method: "POST", body: JSON.stringify(data) }),
+  updateUrłop: (id, data) => api(`urlopy?id=eq.${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+  deleteUrłop: (id) => api(`urlopy?id=eq.${id}`, { method: "DELETE", prefer: "return=minimal" }),
+  addPracownik: (data) => api("pracownicy", { method: "POST", body: JSON.stringify(data) }),
+  updatePracownik: (id, data) => api(`pracownicy?id=eq.${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+  addDokument: (data) => api("dokumenty_pracownika", { method: "POST", body: JSON.stringify(data) }),
+  updateDokument: (id, data) => api(`dokumenty_pracownika?id=eq.${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+  deleteDokument: (id) => api(`dokumenty_pracownika?id=eq.${id}`, { method: "DELETE", prefer: "return=minimal" }),
+};
+
+const MONTHS_PL = ["Styczeń","Luty","Marzec","Kwiecień","Maj","Czerwiec","Lipiec","Sierpień","Wrzesień","Październik","Listopad","Grudzień"];
+const DAYS_PL = ["Pn","Wt","Śr","Cz","Pt","So","Nd"];
+
+function getPolishHolidays(year) {
+  // Oblicz Wielkanoc (algorytm Meeusa/Jonesa/Butchera)
+  const a=year%19,b=Math.floor(year/100),c=year%100;
+  const d=Math.floor(b/4),e=b%4,f=Math.floor((b+8)/25);
+  const g=Math.floor((b-f+1)/3),h=(19*a+b-d-g+15)%30;
+  const i=Math.floor(c/4),k=c%4,l=(32+2*e+2*i-h-k)%7;
+  const m=Math.floor((a+11*h+22*l)/451);
+  const month=Math.floor((h+l-7*m+114)/31);
+  const day=((h+l-7*m+114)%31)+1;
+  const easter=new Date(year,month-1,day);
+  const easterMonday=new Date(easter);easterMonday.setDate(easter.getDate()+1);
+  const corpusChristi=new Date(easter);corpusChristi.setDate(easter.getDate()+60);
+  const s=d=>d.toISOString().split("T")[0];
+
+  // Wszystkie ustawowe święta
+  const allHolidays=[
+    `${year}-01-01`,`${year}-01-06`,
+    `${year}-05-01`,`${year}-05-03`,
+    `${year}-08-15`,`${year}-11-01`,`${year}-11-11`,
+    `${year}-12-25`,`${year}-12-26`,
+    s(easter),s(easterMonday),s(corpusChristi)
+  ];
+
+  // Zwróć tylko święta przypadające w dni robocze (pon-pt)
+  // Święta w sobotę/niedzielę nie blokują dni roboczych w kalendarzu
+  return new Set(allHolidays.filter(dateStr => {
+    const d = new Date(dateStr+"T00:00:00").getDay();
+    return d !== 0 && d !== 6; // tylko pon-pt
+  }));
+}
+
+function parseDate(str){return new Date(str+"T00:00:00");}
+
+function countWorkdays(od,doDate){
+  let count=0;const cur=new Date(od);
+  const h1=getPolishHolidays(od.getFullYear()),h2=getPolishHolidays(od.getFullYear()+1);
+  while(cur<=doDate){
+    const d=cur.getDay(),str=cur.toISOString().split("T")[0];
+    if(d!==0&&d!==6&&!h1.has(str)&&!h2.has(str)) count++;
+    cur.setDate(cur.getDate()+1);
+  }
+  return count;
+}
+
+function usedDaysByRodzaj(urlopy,pracId,year,rodzaje){
+  return urlopy
+    .filter(u=>u.prac_id===pracId&&u.status!=="odrzucony"&&rodzaje.includes(u.rodzaj||"wypoczynkowy"))
+    .reduce((sum,u)=>{
+      const od=parseDate(u.od),doD=parseDate(u.do);
+      if(od.getFullYear()===year||doD.getFullYear()===year) return sum+countWorkdays(od,doD);
+      return sum;
+    },0);
+}
+
+function countL4Days(urlopy,pracId,year){
+  return urlopy
+    .filter(u=>u.prac_id===pracId&&u.rodzaj==="l4")
+    .reduce((sum,u)=>{
+      const od=parseDate(u.od),doD=parseDate(u.do);
+      if(od.getFullYear()===year||doD.getFullYear()===year)
+        return sum+Math.round((doD-od)/(1000*60*60*24))+1;
+      return sum;
+    },0);
+}
+
+// Zwraca listę dat świąt w sobotę w danym roku
+// Gdy dwa święta wypadają w tę samą sobotę (np. 25 i 26 XII w tym samym dniu), liczymy tylko 1 dzień wolny
+function getSaturdayHolidaysCount(year){
+  const a=year%19,b=Math.floor(year/100),c=year%100;
+  const d=Math.floor(b/4),e=b%4,f=Math.floor((b+8)/25);
+  const g=Math.floor((b-f+1)/3),h=(19*a+b-d-g+15)%30;
+  const i=Math.floor(c/4),k=c%4,l=(32+2*e+2*i-h-k)%7;
+  const m=Math.floor((a+11*h+22*l)/451);
+  const month=Math.floor((h+l-7*m+114)/31);
+  const day=((h+l-7*m+114)%31)+1;
+  const easter=new Date(year,month-1,day);
+  const easterMonday=new Date(easter);easterMonday.setDate(easter.getDate()+1);
+  const corpusChristi=new Date(easter);corpusChristi.setDate(easter.getDate()+60);
+  const s=d=>d.toISOString().split("T")[0];
+  const allHolidays=[
+    `${year}-01-01`,`${year}-01-06`,
+    `${year}-05-01`,`${year}-05-03`,
+    `${year}-08-15`,`${year}-11-01`,`${year}-11-11`,
+    `${year}-12-25`,`${year}-12-26`,
+    s(easter),s(easterMonday),s(corpusChristi)
+  ];
+  // Zbieramy unikalne soboty z listą świąt — każda sobota = 1 dzień wolny do odebrania
+  const saturdayDates = allHolidays.filter(dateStr=>{
+    const d=new Date(dateStr+"T00:00:00").getDay();
+    return d===6;
+  });
+  // Unikalny zestaw dat (usuwa duplikaty gdy 2 święta w tę samą sobotę)
+  return new Set(saturdayDates).size;
+}
+
+// Zwraca szczegółową listę świąt w sobotę z nazwami (do wyświetlenia)
+function getSaturdayHolidaysList(year){
+  const a=year%19,b=Math.floor(year/100),c=year%100;
+  const d=Math.floor(b/4),e=b%4,f=Math.floor((b+8)/25);
+  const g=Math.floor((b-f+1)/3),h=(19*a+b-d-g+15)%30;
+  const i=Math.floor(c/4),k=c%4,l=(32+2*e+2*i-h-k)%7;
+  const m=Math.floor((a+11*h+22*l)/451);
+  const month=Math.floor((h+l-7*m+114)/31);
+  const day=((h+l-7*m+114)%31)+1;
+  const easter=new Date(year,month-1,day);
+  const easterMonday=new Date(easter);easterMonday.setDate(easter.getDate()+1);
+  const corpusChristi=new Date(easter);corpusChristi.setDate(easter.getDate()+60);
+  const s=d=>d.toISOString().split("T")[0];
+  const holidaysWithNames=[
+    {date:`${year}-01-01`,name:"Nowy Rok"},
+    {date:`${year}-01-06`,name:"Trzech Króli"},
+    {date:`${year}-05-01`,name:"Święto Pracy"},
+    {date:`${year}-05-03`,name:"Konstytucja 3 Maja"},
+    {date:`${year}-08-15`,name:"Wniebowzięcie NMP"},
+    {date:`${year}-11-01`,name:"Wszystkich Świętych"},
+    {date:`${year}-11-11`,name:"Niepodległości"},
+    {date:`${year}-12-25`,name:"Boże Narodzenie"},
+    {date:`${year}-12-26`,name:"2. dzień Bożego Narodzenia"},
+    {date:s(easter),name:"Wielkanoc"},
+    {date:s(easterMonday),name:"Poniedziałek Wielkanocny"},
+    {date:s(corpusChristi),name:"Boże Ciało"},
+  ];
+  // Grupuj po dacie i bierz unikalne soboty
+  const saturdays={};
+  holidaysWithNames.forEach(h=>{
+    const dn=new Date(h.date+"T00:00:00").getDay();
+    if(dn===6){
+      if(!saturdays[h.date]) saturdays[h.date]=[];
+      saturdays[h.date].push(h.name);
+    }
+  });
+  return Object.entries(saturdays).map(([date,names])=>({date,name:names.join(" + ")}));
+}
+
+function getDaysInMonth(year,month){return new Date(year,month+1,0).getDate();}
+function firstDayOfMonth(year,month){const d=new Date(year,month,1).getDay();return d===0?6:d-1;}
+function isInRange(date,od,doDate){return date>=od&&date<=doDate;}
+
+const RODZAJE_URLOP=[
+  {value:"wypoczynkowy",label:"🌴 Wypoczynkowy"},
+  {value:"zaległy",label:"📅 Zaległy"},
+  {value:"na_zadanie",label:"⚡ Na żądanie"},
+  {value:"dziecko",label:"👶 Na zdrowe dziecko"},
+  {value:"odbior_swiateczny",label:"🗓️ Odbiór za święto w sobotę"},
+  {value:"okolicznosciowy",label:"🎉 Okolicznościowy"},
+  {value:"bezplatny",label:"📋 Bezpłatny"},
+];
+const RODZAJE_ADMIN=[...RODZAJE_URLOP,{value:"l4",label:"🤒 L4 (zwolnienie lekarskie)"}];
+const RODZAJ_LABEL={
+  wypoczynkowy:"🌴 Wypoczynkowy",zaległy:"📅 Zaległy",na_zadanie:"⚡ Na żądanie",
+  dziecko:"👶 Na zdrowe dziecko",odbior_swiateczny:"🗓️ Odbiór za święto",
+  okolicznosciowy:"🎉 Okolicznościowy",bezplatny:"📋 Bezpłatny",l4:"🤒 L4"
+};
+
+const STATUS_COLORS={
+  zatwierdzony:{bg:"#d1fae5",text:"#065f46",border:"#6ee7b7"},
+  "oczekujący":{bg:"#fef9c3",text:"#713f12",border:"#fde047"},
+  odrzucony:{bg:"#fee2e2",text:"#991b1b",border:"#fca5a5"},
+};
+const STATUS_LABEL={zatwierdzony:"Zatwierdzony","oczekujący":"Oczekujący",odrzucony:"Odrzucony"};
+const L4_COLOR={bg:"#fce7f3",text:"#9d174d",border:"#f9a8d4"};
+const DZIECKO_COLOR={bg:"#ede9fe",text:"#5b21b6",border:"#c4b5fd"};
+
+const C={bg:"#f0f4ff",card:"#ffffff",primary:"#3b5bdb",primaryLight:"#eef2ff",
+  text:"#1e1b4b",muted:"#64748b",border:"#e2e8f0",header:"#1e1b4b"};
+
+const Btn=({onClick,children,variant="primary",small,disabled})=>{
+  const base={border:"none",borderRadius:8,cursor:disabled?"not-allowed":"pointer",fontWeight:600,
+    fontFamily:"inherit",padding:small?"6px 14px":"10px 20px",fontSize:small?13:15,opacity:disabled?0.5:1,transition:"all .15s"};
+  const styles={
+    primary:{...base,background:C.primary,color:"#fff"},
+    secondary:{...base,background:C.primaryLight,color:C.primary},
+    danger:{...base,background:"#fee2e2",color:"#b91c1c"},
+    ghost:{...base,background:"transparent",color:C.muted},
+    pink:{...base,background:"#fce7f3",color:"#9d174d"},
+    purple:{...base,background:"#ede9fe",color:"#5b21b6"},
+  };
+  return <button style={styles[variant]||styles.primary} onClick={disabled?undefined:onClick}>{children}</button>;
+};
+
+const Badge=({status,rodzaj})=>{
+  if(rodzaj==="l4") return <span style={{background:L4_COLOR.bg,color:L4_COLOR.text,border:`1px solid ${L4_COLOR.border}`,borderRadius:20,padding:"2px 10px",fontSize:12,fontWeight:600}}>🤒 L4</span>;
+  if(rodzaj==="dziecko") return <span style={{background:DZIECKO_COLOR.bg,color:DZIECKO_COLOR.text,border:`1px solid ${DZIECKO_COLOR.border}`,borderRadius:20,padding:"2px 10px",fontSize:12,fontWeight:600}}>👶 Na zdr. dziecko</span>;
+  const s=STATUS_COLORS[status]||STATUS_COLORS["oczekujący"];
+  return <span style={{background:s.bg,color:s.text,border:`1px solid ${s.border}`,borderRadius:20,padding:"2px 10px",fontSize:12,fontWeight:600}}>{STATUS_LABEL[status]}</span>;
+};
+
+const Card=({children,style})=>(
+  <div style={{background:C.card,borderRadius:14,boxShadow:"0 2px 12px rgba(0,0,0,.07)",padding:24,...style}}>{children}</div>
+);
+
+const Spinner=()=>(
+  <div style={{display:"flex",justifyContent:"center",padding:40}}>
+    <div style={{width:32,height:32,border:`3px solid ${C.primaryLight}`,borderTop:`3px solid ${C.primary}`,borderRadius:"50%",animation:"spin 0.8s linear infinite"}}/>
+  </div>
+);
+
+const LeaveBar=({used,limit,label,color})=>{
+  if(limit<=0) return null;
+  const pct=Math.min(100,(used/limit)*100);
+  const remaining=Math.max(0,limit-used);
+  const c=color||(pct>90?"#ef4444":pct>70?"#f59e0b":C.primary);
+  const remColor=remaining===0?"#ef4444":remaining<=3?"#f59e0b":"#16a34a";
+  return (
+    <div style={{marginBottom:10}}>
+      <div style={{display:"flex",justifyContent:"space-between",marginBottom:4}}>
+        <span style={{fontSize:13,color:C.muted}}>{label}</span>
+        <span style={{fontWeight:700,color:c,fontSize:13}}>wykorzystano: {used} / {limit} dni</span>
+      </div>
+      <div style={{background:"#e2e8f0",borderRadius:99,height:7,overflow:"hidden"}}>
+        <div style={{width:`${pct}%`,height:"100%",background:c,borderRadius:99,transition:"width .5s"}}/>
+      </div>
+      <div style={{fontSize:12,color:remColor,marginTop:3,fontWeight:700}}>
+        Pozostało: {remaining} {remaining===1?"dzień":"dni"}
+      </div>
+    </div>
+  );
+};
+
+function Calendar({urlopy,pracId,year,month,setMonth,setYear}){
+  const totalDays=getDaysInMonth(year,month);
+  const firstDay=firstDayOfMonth(year,month);
+  const cells=[];
+  for(let i=0;i<firstDay;i++) cells.push(null);
+  for(let d=1;d<=totalDays;d++) cells.push(d);
+  const myLeaves=urlopy.filter(u=>(pracId===null||u.prac_id===pracId)&&u.status!=="odrzucony");
+  const holidays=getPolishHolidays(year);
+  const getInfo=day=>{
+    if(!day) return null;
+    const date=new Date(year,month,day);
+    return myLeaves.find(u=>isInRange(date,parseDate(u.od),parseDate(u.do)))||null;
+  };
+  const getBg=info=>{
+    if(!info) return null;
+    if(info.rodzaj==="l4") return L4_COLOR.bg;
+    if(info.rodzaj==="dziecko") return DZIECKO_COLOR.bg;
+    return STATUS_COLORS[info.status]?.bg||"#dbeafe";
+  };
+  const prevMonth=()=>{if(month===0){setMonth(11);setYear(y=>y-1);}else setMonth(m=>m-1);};
+  const nextMonth=()=>{if(month===11){setMonth(0);setYear(y=>y+1);}else setMonth(m=>m+1);};
+  return (
+    <div>
+      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:16}}>
+        <Btn variant="ghost" small onClick={prevMonth}>‹</Btn>
+        <span style={{fontWeight:700,fontSize:16,color:C.text}}>{MONTHS_PL[month]} {year}</span>
+        <Btn variant="ghost" small onClick={nextMonth}>›</Btn>
+      </div>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:4}}>
+        {DAYS_PL.map(d=><div key={d} style={{textAlign:"center",fontSize:11,fontWeight:700,color:C.muted,paddingBottom:4}}>{d}</div>)}
+        {cells.map((day,i)=>{
+          const info=getInfo(day);
+          const isWeekend=day?((firstDay+day-1)%7>=5):false;
+          const today=new Date();
+          const isToday=day&&today.getFullYear()===year&&today.getMonth()===month&&today.getDate()===day;
+          const dateStr=day?`${year}-${String(month+1).padStart(2,"0")}-${String(day).padStart(2,"0")}`:"";
+          const isHoliday=day&&holidays.has(dateStr);
+          const bg=info?getBg(info):isToday?C.primaryLight:"transparent";
+          return <div key={i} style={{textAlign:"center",padding:"7px 0",borderRadius:8,background:bg,
+            border:isToday?`2px solid ${C.primary}`:isHoliday&&!info?`2px solid #fde68a`:"2px solid transparent",
+            color:!day?"transparent":isWeekend||isHoliday?"#f59e0b":C.text,
+            fontSize:13,fontWeight:isToday||isHoliday?700:400}}>{day||""}</div>;
+        })}
+      </div>
+      <div style={{display:"flex",gap:12,marginTop:16,flexWrap:"wrap"}}>
+        {Object.entries(STATUS_COLORS).map(([k,v])=>(
+          <div key={k} style={{display:"flex",alignItems:"center",gap:5,fontSize:12}}>
+            <div style={{width:12,height:12,borderRadius:3,background:v.bg,border:`1px solid ${v.border}`}}/>
+            <span style={{color:C.muted}}>{STATUS_LABEL[k]}</span>
+          </div>
+        ))}
+        <div style={{display:"flex",alignItems:"center",gap:5,fontSize:12}}>
+          <div style={{width:12,height:12,borderRadius:3,background:L4_COLOR.bg,border:`1px solid ${L4_COLOR.border}`}}/>
+          <span style={{color:C.muted}}>L4</span>
+        </div>
+        <div style={{display:"flex",alignItems:"center",gap:5,fontSize:12}}>
+          <div style={{width:12,height:12,borderRadius:3,background:DZIECKO_COLOR.bg,border:`1px solid ${DZIECKO_COLOR.border}`}}/>
+          <span style={{color:C.muted}}>Na dziecko</span>
+        </div>
+        <div style={{display:"flex",alignItems:"center",gap:5,fontSize:12}}>
+          <div style={{width:12,height:12,borderRadius:3,background:"#fef9c3",border:"2px solid #fde68a"}}/>
+          <span style={{color:C.muted}}>Święto</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function BulkLeaveForm({onAdd,onCancel,pracownicy,loading}){
+  const [od,setOd]=useState("");
+  const [doD,setDoD]=useState("");
+  const [rodzaj,setRodzaj]=useState("wypoczynkowy");
+  const [selected,setSelected]=useState(new Set(pracownicy.map(p=>p.id)));
+  const [error,setError]=useState("");
+  const toggle=id=>setSelected(s=>{const n=new Set(s);n.has(id)?n.delete(id):n.add(id);return n;});
+  const toggleAll=()=>setSelected(selected.size===pracownicy.length?new Set():new Set(pracownicy.map(p=>p.id)));
+  const isL4=rodzaj==="l4";
+  const preview=od&&doD&&!isL4?countWorkdays(parseDate(od),parseDate(doD)):0;
+  const inp={border:`1px solid ${C.border}`,borderRadius:8,padding:"8px 12px",fontSize:14,
+    width:"100%",boxSizing:"border-box",fontFamily:"inherit",outline:"none",color:C.text};
+  const submit=()=>{
+    if(!od||!doD) return setError("Podaj obie daty.");
+    if(parseDate(od)>parseDate(doD)) return setError("Data końcowa musi być po startowej.");
+    if(!isL4&&preview<=0) return setError("Wybierz przynajmniej 1 dzień roboczy.");
+    if(selected.size===0) return setError("Zaznacz przynajmniej jedną pracownicę.");
+    setError("");
+    onAdd(od,doD,rodzaj,[...selected]);
+  };
+  return (
+    <div style={{display:"flex",flexDirection:"column",gap:14}}>
+      <h3 style={{margin:0,color:C.text,fontSize:16}}>👥 Zbiorowy urlop</h3>
+      <div>
+        <label style={{fontSize:13,color:C.muted,display:"block",marginBottom:4}}>Rodzaj</label>
+        <select value={rodzaj} onChange={e=>setRodzaj(e.target.value)} style={inp}>
+          {RODZAJE_ADMIN.map(r=><option key={r.value} value={r.value}>{r.label}</option>)}
+        </select>
+      </div>
+      <div style={{display:"flex",gap:12,flexWrap:"wrap"}}>
+        <div style={{flex:1,minWidth:140}}>
+          <label style={{fontSize:13,color:C.muted,display:"block",marginBottom:4}}>Od</label>
+          <input type="date" value={od} onChange={e=>setOd(e.target.value)} style={inp}/>
+        </div>
+        <div style={{flex:1,minWidth:140}}>
+          <label style={{fontSize:13,color:C.muted,display:"block",marginBottom:4}}>Do</label>
+          <input type="date" value={doD} onChange={e=>setDoD(e.target.value)} style={inp}/>
+        </div>
+      </div>
+      {od&&doD&&!isL4&&(
+        <div style={{background:C.primaryLight,borderRadius:8,padding:"8px 14px",fontSize:13,color:C.primary}}>
+          Dni robocze: <b>{preview}</b> · dla <b>{selected.size}</b> {selected.size===1?"pracownicy":"pracownic"}
+        </div>
+      )}
+      <div>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}>
+          <label style={{fontSize:13,color:C.muted,fontWeight:600}}>Pracownice</label>
+          <button onClick={toggleAll} style={{background:"none",border:"none",cursor:"pointer",fontSize:12,color:C.primary,fontFamily:"inherit",fontWeight:600}}>
+            {selected.size===pracownicy.length?"Odznacz wszystkie":"Zaznacz wszystkie"}
+          </button>
+        </div>
+        <div style={{display:"flex",flexDirection:"column",gap:6}}>
+          {pracownicy.map((p,i)=>(
+            <label key={p.id} style={{display:"flex",alignItems:"center",gap:10,padding:"8px 12px",
+              borderRadius:8,cursor:"pointer",background:selected.has(p.id)?C.primaryLight:"#f8fafc",
+              border:`1px solid ${selected.has(p.id)?C.primary:C.border}`,transition:"all .15s"}}>
+              <input type="checkbox" checked={selected.has(p.id)} onChange={()=>toggle(p.id)}
+                style={{width:16,height:16,accentColor:C.primary,cursor:"pointer"}}/>
+              <div style={{width:28,height:28,borderRadius:"50%",background:getPracColor(i),
+                display:"flex",alignItems:"center",justifyContent:"center",
+                color:"#fff",fontSize:11,fontWeight:700,flexShrink:0}}>
+                {p.imie.split(" ").map(w=>w[0]).join("").slice(0,2).toUpperCase()}
+              </div>
+              <span style={{fontSize:14,color:C.text,fontWeight:selected.has(p.id)?600:400}}>{p.imie}</span>
+            </label>
+          ))}
+        </div>
+      </div>
+      {error&&<div style={{color:"#b91c1c",fontSize:13}}>{error}</div>}
+      <div style={{display:"flex",gap:10}}>
+        <Btn onClick={submit} disabled={loading}>{loading?"Zapisywanie...":"Dodaj dla zaznaczonych"}</Btn>
+        <Btn variant="secondary" onClick={onCancel}>Anuluj</Btn>
+      </div>
+    </div>
+  );
+}
+
+// Kolory pracowników do widoku zbiorczego
+const PRAC_COLORS=["#3b5bdb","#e67700","#087f5b","#9c36b5","#c92a2a","#1864ab","#5c7cfa"];
+const getPracColor=(idx)=>PRAC_COLORS[idx%PRAC_COLORS.length];
+
+function CalendarZbiorczy({urlopy,pracownicy,year,month,setMonth,setYear}){
+  const totalDays=getDaysInMonth(year,month);
+  const firstDay=firstDayOfMonth(year,month);
+  const cells=[];
+  for(let i=0;i<firstDay;i++) cells.push(null);
+  for(let d=1;d<=totalDays;d++) cells.push(d);
+  const holidays=getPolishHolidays(year);
+  const pracBezAdmin=pracownicy.filter(p=>p.rola!=="admin");
+  const activeLeaves=urlopy.filter(u=>u.status!=="odrzucony");
+
+  const getDayLeaves=day=>{
+    if(!day) return [];
+    const date=new Date(year,month,day);
+    return activeLeaves.filter(u=>isInRange(date,parseDate(u.od),parseDate(u.do)));
+  };
+  const prevMonth=()=>{if(month===0){setMonth(11);setYear(y=>y-1);}else setMonth(m=>m-1);};
+  const nextMonth=()=>{if(month===11){setMonth(0);setYear(y=>y+1);}else setMonth(m=>m+1);};
+
+  return (
+    <div>
+      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:16}}>
+        <Btn variant="ghost" small onClick={prevMonth}>‹</Btn>
+        <span style={{fontWeight:700,fontSize:16,color:C.text}}>{MONTHS_PL[month]} {year}</span>
+        <Btn variant="ghost" small onClick={nextMonth}>›</Btn>
+      </div>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:3}}>
+        {DAYS_PL.map(d=><div key={d} style={{textAlign:"center",fontSize:11,fontWeight:700,color:C.muted,paddingBottom:4}}>{d}</div>)}
+        {cells.map((day,i)=>{
+          const isWeekend=day?((firstDay+day-1)%7>=5):false;
+          const today=new Date();
+          const isToday=day&&today.getFullYear()===year&&today.getMonth()===month&&today.getDate()===day;
+          const dateStr=day?`${year}-${String(month+1).padStart(2,"0")}-${String(day).padStart(2,"0")}`:"";
+          const isHoliday=day&&holidays.has(dateStr);
+          const dayLeaves=getDayLeaves(day);
+          return (
+            <div key={i} style={{minHeight:52,borderRadius:6,padding:"2px",
+              border:isToday?`2px solid ${C.primary}`:isHoliday&&dayLeaves.length===0?`2px solid #fde68a`:"1px solid #e2e8f0",
+              background:dayLeaves.length>0?"#f8faff":isToday?C.primaryLight:"#fff"}}>
+              <div style={{textAlign:"center",fontSize:11,fontWeight:isToday||isHoliday?700:400,
+                color:!day?"transparent":isWeekend||isHoliday?"#f59e0b":C.text,marginBottom:2}}>{day||""}</div>
+              <div style={{display:"flex",flexDirection:"column",gap:1}}>
+                {dayLeaves.map(u=>{
+                  const pIdx=pracBezAdmin.findIndex(p=>p.id===u.prac_id);
+                  const col=getPracColor(pIdx);
+                  const prac=pracBezAdmin[pIdx];
+                  const initials=(prac?.imie||"?").split(" ").map(w=>w[0]).join("").slice(0,2).toUpperCase();
+                  const bgLeave=u.rodzaj==="l4"?L4_COLOR.bg:u.rodzaj==="dziecko"?DZIECKO_COLOR.bg:col+"22";
+                  const txLeave=u.rodzaj==="l4"?L4_COLOR.text:u.rodzaj==="dziecko"?DZIECKO_COLOR.text:col;
+                  return (
+                    <div key={u.id} title={`${prac?.imie||"?"} · ${RODZAJ_LABEL[u.rodzaj||"wypoczynkowy"]}`}
+                      style={{background:bgLeave,color:txLeave,borderRadius:3,fontSize:10,fontWeight:700,
+                        padding:"1px 3px",textAlign:"center",overflow:"hidden",whiteSpace:"nowrap",textOverflow:"ellipsis"}}>
+                      {initials}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <div style={{marginTop:14,display:"flex",gap:8,flexWrap:"wrap"}}>
+        {pracBezAdmin.map((p,i)=>(
+          <div key={p.id} style={{display:"flex",alignItems:"center",gap:5,fontSize:12}}>
+            <div style={{width:14,height:14,borderRadius:3,background:getPracColor(i)+"33",border:`2px solid ${getPracColor(i)}`}}/>
+            <span style={{color:C.muted}}>{p.imie.split(" ")[0]}</span>
+          </div>
+        ))}
+        <div style={{display:"flex",alignItems:"center",gap:5,fontSize:12}}>
+          <div style={{width:14,height:14,borderRadius:3,background:L4_COLOR.bg,border:`1px solid ${L4_COLOR.border}`}}/>
+          <span style={{color:C.muted}}>L4</span>
+        </div>
+        <div style={{display:"flex",alignItems:"center",gap:5,fontSize:12}}>
+          <div style={{width:12,height:12,borderRadius:3,background:"#fef9c3",border:"2px solid #fde68a"}}/>
+          <span style={{color:C.muted}}>Święto</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function LeaveForm({onAdd,onCancel,remainingW,remainingZ,remainingD,loading,pracownicy,isAdmin,defaultRodzaj,editData}){
+  const rodzaje=isAdmin?RODZAJE_ADMIN:RODZAJE_URLOP;
+  const [od,setOd]=useState(editData?.od||"");
+  const [doD,setDoD]=useState(editData?.do||"");
+  const [rodzaj,setRodzaj]=useState(editData?.rodzaj||defaultRodzaj||"wypoczynkowy");
+  const [pracId,setPracId]=useState(editData?String(editData.prac_id):pracownicy&&pracownicy.length>0?String(pracownicy[0].id):"");
+  const [error,setError]=useState("");
+  const isL4=rodzaj==="l4";
+  const preview=od&&doD&&!isL4?countWorkdays(parseDate(od),parseDate(doD)):0;
+  const getRem=()=>{
+    if(rodzaj==="zaległy") return remainingZ;
+    if(rodzaj==="dziecko") return remainingD;
+    if(["wypoczynkowy","na_zadanie"].includes(rodzaj)) return remainingW;
+    return 999;
+  };
+  const limituje=["wypoczynkowy","na_zadanie","zaległy","dziecko"].includes(rodzaj);
+  const rem=getRem();
+
+  const submit=()=>{
+    if(!od||!doD) return setError("Podaj obie daty.");
+    if(parseDate(od)>parseDate(doD)) return setError("Data końcowa musi być po startowej.");
+    if(!isL4&&preview<=0) return setError("Wybierz przynajmniej 1 dzień roboczy.");
+    if(limituje&&preview>rem) return setError(`Za mało dni (zostało ${rem}).`);
+    setError("");onAdd(od,doD,rodzaj,isAdmin?Number(pracId):null);
+  };
+
+  const bgInfo=()=>{
+    if(isL4) return {bg:L4_COLOR.bg,color:L4_COLOR.text};
+    if(rodzaj==="dziecko") return {bg:DZIECKO_COLOR.bg,color:DZIECKO_COLOR.text};
+    if(rodzaj==="zaległy") return {bg:"#fef9c3",color:"#713f12"};
+    return {bg:C.primaryLight,color:C.text};
+  };
+
+  const inp={border:`1px solid ${C.border}`,borderRadius:8,padding:"8px 12px",fontSize:14,
+    width:"100%",boxSizing:"border-box",fontFamily:"inherit",outline:"none",color:C.text};
+  const info=bgInfo();
+  return (
+    <div style={{display:"flex",flexDirection:"column",gap:14}}>
+      <h3 style={{margin:0,color:C.text,fontSize:16}}>
+        {editData?"✏️ Edytuj wpis":isAdmin?(defaultRodzaj==="l4"?"🤒 Dodaj L4":"Dodaj urlop pracownicy"):"Nowy wniosek urlopowy"}
+      </h3>
+      {isAdmin&&pracownicy&&(
+        <div>
+          <label style={{fontSize:13,color:C.muted,display:"block",marginBottom:4}}>Pracownica</label>
+          <select value={pracId} onChange={e=>setPracId(e.target.value)} style={inp}>
+            {pracownicy.map(p=><option key={p.id} value={p.id}>{p.imie}</option>)}
+          </select>
+        </div>
+      )}
+      <div>
+        <label style={{fontSize:13,color:C.muted,display:"block",marginBottom:4}}>Rodzaj</label>
+        <select value={rodzaj} onChange={e=>setRodzaj(e.target.value)} style={inp}>
+          {rodzaje.map(r=><option key={r.value} value={r.value}>{r.label}</option>)}
+        </select>
+      </div>
+      <div style={{display:"flex",gap:12,flexWrap:"wrap"}}>
+        <div style={{flex:1,minWidth:140}}>
+          <label style={{fontSize:13,color:C.muted,display:"block",marginBottom:4}}>Od</label>
+          <input type="date" value={od} onChange={e=>setOd(e.target.value)} style={inp}/>
+        </div>
+        <div style={{flex:1,minWidth:140}}>
+          <label style={{fontSize:13,color:C.muted,display:"block",marginBottom:4}}>Do</label>
+          <input type="date" value={doD} onChange={e=>setDoD(e.target.value)} style={inp}/>
+        </div>
+      </div>
+      {od&&doD&&!isL4&&(
+        <div style={{background:info.bg,borderRadius:8,padding:"8px 14px",fontSize:13,color:info.color}}>
+          Dni robocze (bez świąt): <b>{preview}</b>
+          {limituje&&<span style={{opacity:0.8}}> · zostało z limitu: {rem}</span>}
+          {!limituje&&<span style={{opacity:0.8}}> · nie wlicza się w limit</span>}
+        </div>
+      )}
+      {od&&doD&&isL4&&(
+        <div style={{background:L4_COLOR.bg,borderRadius:8,padding:"8px 14px",fontSize:13,color:L4_COLOR.text}}>
+          L4 od <b>{od}</b> do <b>{doD}</b> · nie wlicza się w limit urlopu
+        </div>
+      )}
+      {error&&<div style={{color:"#b91c1c",fontSize:13}}>{error}</div>}
+      <div style={{display:"flex",gap:10}}>
+        <Btn onClick={submit} disabled={loading}
+          variant={isL4?"pink":rodzaj==="dziecko"?"purple":"primary"}>
+          {loading?"Zapisywanie...":editData?"Zapisz zmiany":isAdmin?"Zapisz":"Złóż wniosek"}
+        </Btn>
+        <Btn variant="secondary" onClick={onCancel}>Anuluj</Btn>
+      </div>
+    </div>
+  );
+}
+
+function getLimitForYear(limity,pracId,rok,field,defaultVal){
+  const row=limity.find(l=>Number(l.prac_id)===Number(pracId)&&Number(l.rok)===Number(rok));
+  if(row&&row[field]!=null) return Number(row[field]);
+  return defaultVal;
+}
+
+// Oblicza automatyczny limit zaległy dla danego roku:
+// = dni pozostałe z urlopu wypoczynkowego w roku poprzednim (max 26)
+function calcAutoZalegly(limity, urlopy, pracId, rok){
+  const prevRok = rok - 1;
+  const limitPrev = getLimitForYear(limity, pracId, prevRok, "limit_dni", 0);
+  if(limitPrev <= 0) return 0;
+  const usedPrev = urlopy
+    .filter(u => u.prac_id === pracId && u.status !== "odrzucony" &&
+      ["wypoczynkowy","na_zadanie"].includes(u.rodzaj||"wypoczynkowy"))
+    .reduce((sum,u)=>{
+      const od=parseDate(u.od),doD=parseDate(u.do);
+      if(od.getFullYear()===prevRok||doD.getFullYear()===prevRok)
+        return sum+countWorkdays(od,doD);
+      return sum;
+    },0);
+  return Math.max(0, limitPrev - usedPrev);
+}
+
+function PracownikView({user,urlopy,limity,reload,rok}){
+  const [calMonth,setCalMonth]=useState(new Date().getMonth());
+  const [calYear,setCalYear]=useState(rok);
+  const [showForm,setShowForm]=useState(false);
+  const [tab,setTab]=useState("lista");
+  const [saving,setSaving]=useState(false);
+  const [editingLeave,setEditingLeave]=useState(null);
+  const [savingEdit,setSavingEdit]=useState(false);
+
+  const myLeaves=urlopy.filter(u=>u.prac_id===user.id).sort((a,b)=>a.od.localeCompare(b.od));
+  // Czy istnieje wpis dla tego roku w limity_urlopu?
+  const hasLimitRow=limity.some(l=>Number(l.prac_id)===Number(user.id)&&Number(l.rok)===Number(rok));
+  // Limit urlopu: jeśli jest wpis - bierz z niego; jeśli nie ma - z pracownika (domyślny)
+  const limitU=getLimitForYear(limity,user.id,rok,"limit_dni",user.limit_urlopu||26);
+  // Limit zaległy: jeśli jest wpis - bierz z niego; jeśli nie ma - wylicz automatycznie z poprzedniego roku
+  const limitZStored=getLimitForYear(limity,user.id,rok,"limit_zalegly",null);
+  const limitZ=limitZStored!=null ? limitZStored : calcAutoZalegly(limity,urlopy,user.id,rok);
+  // Limit dziecko: jeśli jest wpis - bierz z niego; jeśli nie ma - 0 (nie przenosi się)
+  const limitD=getLimitForYear(limity,user.id,rok,"limit_dziecko",0);
+  const usedW=usedDaysByRodzaj(urlopy,user.id,rok,["wypoczynkowy","na_zadanie"]);
+  const usedZ=usedDaysByRodzaj(urlopy,user.id,rok,["zaległy"]);
+  const usedD=usedDaysByRodzaj(urlopy,user.id,rok,["dziecko"]);
+  const l4Days=countL4Days(urlopy,user.id,rok);
+  const satHolidayLimit=getSaturdayHolidaysCount(rok);
+  const usedOdbior=usedDaysByRodzaj(urlopy,user.id,rok,["odbior_swiateczny"]);
+  const l4List=myLeaves.filter(u=>u.rodzaj==="l4");
+  const urlopyList=myLeaves.filter(u=>u.rodzaj!=="l4");
+
+  const addLeave=async(od,doD,rodzaj)=>{
+    setSaving(true);
+    try{await db.addUrłop({prac_id:user.id,od,do:doD,rodzaj,status:"oczekujący",uwagi:""});await reload();setShowForm(false);}
+    catch(e){alert("Błąd: "+e.message);}
+    setSaving(false);
+  };
+  const deleteLeave=async(id)=>{
+    if(!confirm("Usunąć wniosek?")) return;
+    try{await db.deleteUrłop(id);await reload();}catch(e){alert("Błąd: "+e.message);}
+  };
+  const saveEditLeave=async(od,doD,rodzaj)=>{
+    if(!editingLeave) return;
+    setSavingEdit(true);
+    try{await db.updateUrłop(editingLeave.id,{od,do:doD,rodzaj});await reload();setEditingLeave(null);}
+    catch(e){alert("Błąd: "+e.message);}
+    setSavingEdit(false);
+  };
+
+  const tabStyle=t=>({padding:"8px 18px",borderRadius:8,cursor:"pointer",fontWeight:600,fontSize:14,
+    border:"none",fontFamily:"inherit",background:tab===t?C.primary:"transparent",color:tab===t?"#fff":C.muted});
+
+  return (
+    <div style={{display:"flex",flexDirection:"column",gap:20}}>
+      <Card>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",flexWrap:"wrap",gap:12}}>
+          <div>
+            <div style={{fontSize:12,color:C.muted,marginBottom:2}}>Zalogowana jako</div>
+            <div style={{fontSize:20,fontWeight:800,color:C.text}}>{user.imie}</div>
+            <div style={{fontSize:13,color:C.muted}}>Rok {rok}</div>
+          </div>
+          {!showForm&&<Btn onClick={()=>setShowForm(true)}>+ Złóż wniosek</Btn>}
+        </div>
+        <div style={{marginTop:16,display:"flex",gap:8,flexWrap:"wrap"}}>
+          {limitU>0&&(
+            <div style={{flex:1,minWidth:100,background:Math.max(0,limitU-usedW)===0?"#fee2e2":Math.max(0,limitU-usedW)<=3?"#fef9c3":"#dcfce7",
+              borderRadius:12,padding:"10px 14px",textAlign:"center"}}>
+              <div style={{fontSize:11,color:C.muted,marginBottom:2}}>🌴 Wypoczynkowy</div>
+              <div style={{fontSize:26,fontWeight:800,color:Math.max(0,limitU-usedW)===0?"#ef4444":Math.max(0,limitU-usedW)<=3?"#b45309":"#16a34a",lineHeight:1}}>
+                {Math.max(0,limitU-usedW)}
+              </div>
+              <div style={{fontSize:11,color:C.muted,marginTop:2}}>z {limitU} dni</div>
+            </div>
+          )}
+          {limitZ>0&&(
+            <div style={{flex:1,minWidth:100,background:Math.max(0,limitZ-usedZ)===0?"#fee2e2":Math.max(0,limitZ-usedZ)<=3?"#fef9c3":"#fef3c7",
+              borderRadius:12,padding:"10px 14px",textAlign:"center"}}>
+              <div style={{fontSize:11,color:C.muted,marginBottom:2}}>📅 Zaległy</div>
+              <div style={{fontSize:26,fontWeight:800,color:Math.max(0,limitZ-usedZ)===0?"#ef4444":Math.max(0,limitZ-usedZ)<=3?"#b45309":"#d97706",lineHeight:1}}>
+                {Math.max(0,limitZ-usedZ)}
+              </div>
+              <div style={{fontSize:11,color:C.muted,marginTop:2}}>z {limitZ} dni</div>
+            </div>
+          )}
+          {limitD>0&&(
+            <div style={{flex:1,minWidth:100,background:Math.max(0,limitD-usedD)===0?"#fee2e2":"#f5f3ff",
+              borderRadius:12,padding:"10px 14px",textAlign:"center"}}>
+              <div style={{fontSize:11,color:C.muted,marginBottom:2}}>👶 Na zdrowe dziecko</div>
+              <div style={{fontSize:26,fontWeight:800,color:Math.max(0,limitD-usedD)===0?"#ef4444":"#7c3aed",lineHeight:1}}>
+                {Math.max(0,limitD-usedD)}
+              </div>
+              <div style={{fontSize:11,color:C.muted,marginTop:2}}>z {limitD} dni</div>
+            </div>
+          )}
+        </div>
+        <div style={{marginTop:16}}>
+          <LeaveBar used={usedW} limit={limitU} label="🌴 Urlop wypoczynkowy"/>
+          <LeaveBar used={usedZ} limit={limitZ} label="📅 Urlop zaległy" color="#f59e0b"/>
+          <LeaveBar used={usedD} limit={limitD} label="👶 Na zdrowe dziecko" color="#7c3aed"/>
+        </div>
+        {l4List.length>0&&(
+          <div style={{marginTop:8,background:L4_COLOR.bg,borderRadius:10,padding:"10px 14px",fontSize:13,color:L4_COLOR.text,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+            <span>🤒 Zwolnienia lekarskie w {rok}:</span>
+            <span style={{fontWeight:800,fontSize:15}}>{l4Days} dni kalendarzowych</span>
+          </div>
+        )}
+        {satHolidayLimit>0&&(
+          <div style={{marginTop:8,background:"#f0fdf4",borderRadius:10,padding:"10px 14px",fontSize:13,color:"#166534",border:"1px solid #bbf7d0"}}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+              <span>🗓️ Odbiór za święta w sobotę {rok}:</span>
+              <span style={{fontWeight:800,fontSize:15}}>{usedOdbior} / {satHolidayLimit} dni</span>
+            </div>
+            <div style={{marginTop:4,fontSize:11,color:"#166534",opacity:0.8}}>
+              {getSaturdayHolidaysList(rok).map(h=>(
+                <span key={h.date} style={{display:"inline-block",marginRight:8}}>
+                  • {h.name} ({h.date})
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+      </Card>
+
+      {showForm&&(
+        <Card>
+          <LeaveForm onAdd={addLeave} onCancel={()=>setShowForm(false)}
+            remainingW={Math.max(0,limitU-usedW)} remainingZ={Math.max(0,limitZ-usedZ)}
+            remainingD={Math.max(0,limitD-usedD)} loading={saving} isAdmin={false}/>
+        </Card>
+      )}
+      {editingLeave&&(
+        <Card>
+          <LeaveForm onAdd={saveEditLeave} onCancel={()=>setEditingLeave(null)}
+            remainingW={999} remainingZ={999} remainingD={999}
+            loading={savingEdit} isAdmin={false} editData={editingLeave}/>
+        </Card>
+      )}
+
+      <div style={{display:"flex",gap:6}}>
+        <button style={tabStyle("lista")} onClick={()=>setTab("lista")}>Urlopy</button>
+        <button style={tabStyle("l4")} onClick={()=>setTab("l4")}>L4</button>
+        <button style={tabStyle("kalendarz")} onClick={()=>setTab("kalendarz")}>Kalendarz</button>
+      </div>
+
+      {tab==="lista"&&(
+        <Card>
+          <h3 style={{margin:"0 0 16px",fontSize:15,color:C.text}}>Moje urlopy</h3>
+          {urlopyList.length===0?<div style={{color:C.muted,textAlign:"center",padding:"24px 0"}}>Brak wniosków.</div>:(
+            <div style={{display:"flex",flexDirection:"column",gap:10}}>
+              {urlopyList.map(u=>{
+                const days=countWorkdays(parseDate(u.od),parseDate(u.do));
+                const isDziecko=u.rodzaj==="dziecko";
+                return (
+                  <div key={u.id} style={{display:"flex",alignItems:"center",justifyContent:"space-between",
+                    padding:"12px 16px",background:isDziecko?DZIECKO_COLOR.bg:C.bg,borderRadius:10,flexWrap:"wrap",gap:8}}>
+                    <div>
+                      <div style={{fontWeight:600,fontSize:14,color:isDziecko?DZIECKO_COLOR.text:C.text}}>{u.od} → {u.do}</div>
+                      <div style={{fontSize:12,color:C.muted,marginTop:2}}>{days} dni · {RODZAJ_LABEL[u.rodzaj||"wypoczynkowy"]}</div>
+                    </div>
+                    <div style={{display:"flex",alignItems:"center",gap:10}}>
+                      <Badge status={u.status} rodzaj={u.rodzaj}/>
+                      {u.status==="oczekujący"&&<>
+                        <Btn variant="secondary" small onClick={()=>{setEditingLeave(u);setShowForm(false);window.scrollTo({top:0,behavior:"smooth"});}}>✏️</Btn>
+                        <Btn variant="danger" small onClick={()=>deleteLeave(u.id)}>Usuń</Btn>
+                      </>}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </Card>
+      )}
+
+      {tab==="l4"&&(
+        <Card>
+          <h3 style={{margin:"0 0 16px",fontSize:15,color:C.text}}>🤒 Moje L4</h3>
+          {l4List.length===0?<div style={{color:C.muted,textAlign:"center",padding:"24px 0"}}>Brak wpisów L4.</div>:(
+            <div style={{display:"flex",flexDirection:"column",gap:10}}>
+              {l4List.map(u=>{
+                const diff=Math.round((parseDate(u.do)-parseDate(u.od))/(1000*60*60*24))+1;
+                return (
+                  <div key={u.id} style={{display:"flex",alignItems:"center",justifyContent:"space-between",
+                    padding:"12px 16px",background:L4_COLOR.bg,borderRadius:10,flexWrap:"wrap",gap:8}}>
+                    <div>
+                      <div style={{fontWeight:600,fontSize:14,color:L4_COLOR.text}}>{u.od} → {u.do}</div>
+                      <div style={{fontSize:12,color:"#be185d",marginTop:2}}>{diff} dni kalendarzowych</div>
+                    </div>
+                    <Badge status={u.status} rodzaj="l4"/>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </Card>
+      )}
+
+      {tab==="kalendarz"&&(
+        <Card>
+          <Calendar urlopy={myLeaves} pracId={user.id} year={calYear} month={calMonth} setMonth={setCalMonth} setYear={setCalYear}/>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+function AdminView({pracownicy,urlopy,limity,dokumenty,reload,rok}){
+  const [calMonth,setCalMonth]=useState(new Date().getMonth());
+  const [calYear,setCalYear]=useState(rok);
+  const [filterPrac,setFilterPrac]=useState("wszystcy");
+  const [tab,setTab]=useState("lista");
+  const [panel,setPanel]=useState(null);
+  const [newImie,setNewImie]=useState("");
+  const [newPin,setNewPin]=useState("");
+  const [savingPrac,setSavingPrac]=useState(false);
+  const [savingLeave,setSavingLeave]=useState(false);
+  const [savingBulk,setSavingBulk]=useState(false);
+  const [editingPrac,setEditingPrac]=useState(null);
+  const [savingEdit,setSavingEdit]=useState(false);
+  const [editingLeave,setEditingLeave]=useState(null);
+  const [savingLeaveEdit,setSavingLeaveEdit]=useState(false);
+
+  const pracBezAdmin=pracownicy.filter(p=>p.rola!=="admin");
+
+  const changeStatus=async(id,status)=>{
+    try{await db.updateUrłop(id,{status});await reload();}catch(e){alert("Błąd: "+e.message);}
+  };
+  const deleteLeave=async(id)=>{
+    if(!confirm("Usunąć wpis?")) return;
+    try{await db.deleteUrłop(id);await reload();}catch(e){alert("Błąd: "+e.message);}
+  };
+  const addPracownik=async()=>{
+    if(!newImie.trim()||newPin.length<4) return;
+    setSavingPrac(true);
+    try{await db.addPracownik({imie:newImie.trim(),pin:newPin,rola:"pracownik",limit_urlopu:26,limit_zalegly:0,limit_dziecko:0});
+      await reload();setNewImie("");setNewPin("");setPanel(null);}
+    catch(e){alert("Błąd: "+e.message);}
+    setSavingPrac(false);
+  };
+  const addLeaveAdmin=async(od,doD,rodzaj,pracId)=>{
+    setSavingLeave(true);
+    try{await db.addUrłop({prac_id:pracId,od,do:doD,rodzaj,status:"zatwierdzony",uwagi:"Dodano przez admina"});
+      await reload();setPanel(null);}
+    catch(e){alert("Błąd: "+e.message);}
+    setSavingLeave(false);
+  };
+  const saveEdit=async()=>{
+    if(!editingPrac) return;
+    setSavingEdit(true);
+    try{
+      await db.setLimit(editingPrac.id, rok,
+        Number(editingPrac.limit_urlopu)||26,
+        Number(editingPrac.limit_zalegly)||0,
+        Number(editingPrac.limit_dziecko)||0
+      );
+      await reload();setEditingPrac(null);
+    }catch(e){alert("Błąd: "+e.message);}
+    setSavingEdit(false);
+  };
+
+  const addBulkLeave=async(od,doD,rodzaj,pracIds)=>{
+    setSavingBulk(true);
+    try{
+      await Promise.all(pracIds.map(pracId=>
+        db.addUrłop({prac_id:pracId,od,do:doD,rodzaj,status:"zatwierdzony",uwagi:"Urlop zbiorowy"})
+      ));
+      await reload();setPanel(null);
+    }catch(e){alert("Błąd: "+e.message);}
+    setSavingBulk(false);
+  };
+
+  const updateLeave=async(od,doD,rodzaj,pracId)=>{
+    if(!editingLeave) return;
+    setSavingLeaveEdit(true);
+    try{
+      await db.updateUrłop(editingLeave.id,{od,do:doD,rodzaj,prac_id:pracId||editingLeave.prac_id});
+      await reload();setEditingLeave(null);
+    }catch(e){alert("Błąd: "+e.message);}
+    setSavingLeaveEdit(false);
+  };
+
+  const deletePracownik=async(p)=>{
+    if(!confirm(`Usunąć pracownicę ${p.imie}?\n\nUWAGA: Wszystkie jej urlopy i L4 zostaną również usunięte!`)) return;
+    try{
+      await api(`pracownicy?id=eq.${p.id}`,{method:"DELETE",prefer:"return=minimal"});
+      await reload();setEditingPrac(null);
+    }catch(e){alert("Błąd usuwania: "+e.message);}
+  };
+
+  const allLeaves=filterPrac==="wszystcy"?urlopy:urlopy.filter(u=>u.prac_id===Number(filterPrac));
+  const sorted=[...allLeaves].sort((a,b)=>a.od.localeCompare(b.od));
+  const tabStyle=t=>({padding:"8px 18px",borderRadius:8,cursor:"pointer",fontWeight:600,fontSize:14,
+    border:"none",fontFamily:"inherit",background:tab===t?C.primary:"transparent",color:tab===t?"#fff":C.muted});
+  const inp={border:`1px solid ${C.border}`,borderRadius:8,padding:"8px 12px",fontSize:14,fontFamily:"inherit",outline:"none",color:C.text};
+
+  return (
+    <div style={{display:"flex",flexDirection:"column",gap:20}}>
+      <Card>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:10}}>
+          <div>
+            <div style={{fontSize:12,color:C.muted}}>Panel administratora</div>
+            <div style={{fontSize:20,fontWeight:800,color:C.text}}>Zarządzanie urlopami</div>
+          </div>
+          <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+            <Btn variant="pink" small onClick={()=>setPanel(p=>p==="l4"?null:"l4")}>🤒 Dodaj L4</Btn>
+            <Btn variant="secondary" small onClick={()=>setPanel(p=>p==="urlop"?null:"urlop")}>+ Dodaj urlop</Btn>
+            <Btn variant="secondary" small onClick={()=>setPanel(p=>p==="bulk"?null:"bulk")}>👥 Zbiorowy</Btn>
+            <Btn variant="secondary" small onClick={()=>setPanel(p=>p==="prac"?null:"prac")}>+ Pracownik</Btn>
+          </div>
+        </div>
+
+        {panel==="l4"&&(
+          <div style={{marginTop:20,borderTop:`1px solid ${C.border}`,paddingTop:16}}>
+            <LeaveForm onAdd={addLeaveAdmin} onCancel={()=>setPanel(null)} remainingW={999} remainingZ={999} remainingD={999}
+              loading={savingLeave} pracownicy={pracBezAdmin} isAdmin={true} defaultRodzaj="l4"/>
+          </div>
+        )}
+        {panel==="urlop"&&(
+          <div style={{marginTop:20,borderTop:`1px solid ${C.border}`,paddingTop:16}}>
+            <LeaveForm onAdd={addLeaveAdmin} onCancel={()=>setPanel(null)} remainingW={999} remainingZ={999} remainingD={999}
+              loading={savingLeave} pracownicy={pracBezAdmin} isAdmin={true} defaultRodzaj="wypoczynkowy"/>
+          </div>
+        )}
+        {panel==="bulk"&&(
+          <div style={{marginTop:20,borderTop:`1px solid ${C.border}`,paddingTop:16}}>
+            <BulkLeaveForm onAdd={addBulkLeave} onCancel={()=>setPanel(null)}
+              pracownicy={pracBezAdmin} loading={savingBulk}/>
+          </div>
+        )}
+        {editingLeave&&(
+          <div style={{marginTop:20,borderTop:`1px solid ${C.border}`,paddingTop:16}}>
+            <LeaveForm onAdd={updateLeave} onCancel={()=>setEditingLeave(null)}
+              remainingW={999} remainingZ={999} remainingD={999}
+              loading={savingLeaveEdit} pracownicy={pracBezAdmin} isAdmin={true}
+              defaultRodzaj={editingLeave.rodzaj} editData={editingLeave}/>
+          </div>
+        )}
+        {panel==="prac"&&(
+          <div style={{marginTop:20,borderTop:`1px solid ${C.border}`,paddingTop:16,display:"flex",gap:10,flexWrap:"wrap",alignItems:"flex-end"}}>
+            <div>
+              <div style={{fontSize:12,color:C.muted,marginBottom:4}}>Imię i nazwisko</div>
+              <input value={newImie} onChange={e=>setNewImie(e.target.value)} style={{...inp,width:180}} placeholder="Jan Kowalski"/>
+            </div>
+            <div>
+              <div style={{fontSize:12,color:C.muted,marginBottom:4}}>PIN</div>
+              <input value={newPin} onChange={e=>setNewPin(e.target.value.replace(/\D/,"").slice(0,4))} style={{...inp,width:70}} placeholder="1234"/>
+            </div>
+            <Btn onClick={addPracownik} disabled={!newImie.trim()||newPin.length<4||savingPrac}>{savingPrac?"...":"Dodaj"}</Btn>
+            <Btn variant="secondary" onClick={()=>setPanel(null)}>Anuluj</Btn>
+          </div>
+        )}
+      </Card>
+
+      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(210px,1fr))",gap:12}}>
+        {pracBezAdmin.map(p=>{
+          const limitU=getLimitForYear(limity,p.id,rok,"limit_dni",p.limit_urlopu||26);
+          const limitZStored=getLimitForYear(limity,p.id,rok,"limit_zalegly",null);
+          const limitZ=limitZStored!=null ? limitZStored : calcAutoZalegly(limity,urlopy,p.id,rok);
+          const limitD=getLimitForYear(limity,p.id,rok,"limit_dziecko",0);
+          const usedW=usedDaysByRodzaj(urlopy,p.id,rok,["wypoczynkowy","na_zadanie"]);
+          const usedZ=usedDaysByRodzaj(urlopy,p.id,rok,["zaległy"]);
+          const usedD=usedDaysByRodzaj(urlopy,p.id,rok,["dziecko"]);
+          const l4Days=countL4Days(urlopy,p.id,rok);
+          const satHolidayLimit=getSaturdayHolidaysCount(rok);
+          const usedOdbior=usedDaysByRodzaj(urlopy,p.id,rok,["odbior_swiateczny"]);
+          const isEditing=editingPrac?.id===p.id;
+          return (
+            <Card key={p.id} style={{padding:16}}>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}>
+                <div style={{fontWeight:700,fontSize:14,color:C.text}}>{p.imie}</div>
+                <button onClick={()=>{
+                  if(isEditing){setEditingPrac(null);return;}
+                  const lzStored=getLimitForYear(limity,p.id,rok,"limit_zalegly",null);
+                  const lzAuto=lzStored!=null?lzStored:calcAutoZalegly(limity,urlopy,p.id,rok);
+                  setEditingPrac({...p,
+                    limit_urlopu:getLimitForYear(limity,p.id,rok,"limit_dni",p.limit_urlopu||26),
+                    limit_zalegly:lzAuto,
+                    limit_dziecko:getLimitForYear(limity,p.id,rok,"limit_dziecko",0)
+                  });
+                }}
+                  style={{background:"none",border:"none",cursor:"pointer",fontSize:14,color:C.muted}}>⚙️</button>
+              </div>
+              {isEditing?(
+                <div style={{display:"flex",flexDirection:"column",gap:8}}>
+                  <div>
+                    <div style={{fontSize:11,color:C.muted,marginBottom:2}}>Limit urlopu w {rok} (dni)</div>
+                    <input type="number" min="0" max="366" value={editingPrac.limit_urlopu||0}
+                      onChange={e=>setEditingPrac(ep=>({...ep,limit_urlopu:e.target.value}))}
+                      style={{...inp,padding:"5px 8px",fontSize:13}}/>
+                  </div>
+                  <div>
+                    <div style={{fontSize:11,color:C.muted,marginBottom:2}}>
+                      Urlop zaległy w {rok} (dni)
+                      {(()=>{const stored=getLimitForYear(limity,editingPrac.id,rok,"limit_zalegly",null);
+                        const auto=calcAutoZalegly(limity,urlopy,editingPrac.id,rok);
+                        if(stored==null&&auto>0) return <span style={{color:"#059669",marginLeft:4}}>(auto z {rok-1}: {auto} dni)</span>;
+                        return null;
+                      })()}
+                    </div>
+                    <input type="number" min="0" max="26" value={editingPrac.limit_zalegly||0}
+                      onChange={e=>setEditingPrac(ep=>({...ep,limit_zalegly:e.target.value}))}
+                      style={{...inp,padding:"5px 8px",fontSize:13}}/>
+                  </div>
+                  <div>
+                    <div style={{fontSize:11,color:C.muted,marginBottom:2}}>Na zdrowe dziecko (dni)</div>
+                    <div style={{display:"flex",gap:6}}>
+                      {[0,2].map(v=>(
+                        <button key={v} onClick={()=>setEditingPrac(ep=>({...ep,limit_dziecko:v}))}
+                          style={{flex:1,padding:"5px 0",borderRadius:6,border:`2px solid ${Number(editingPrac.limit_dziecko)===v?C.primary:C.border}`,
+                            background:Number(editingPrac.limit_dziecko)===v?C.primaryLight:"#fff",
+                            color:Number(editingPrac.limit_dziecko)===v?C.primary:C.text,fontWeight:600,cursor:"pointer",fontSize:13}}>
+                          {v===0?"Brak":"2 dni"}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div style={{display:"flex",gap:6}}>
+                    <Btn small onClick={saveEdit} disabled={savingEdit}>{savingEdit?"...":"Zapisz"}</Btn>
+                    <Btn small variant="secondary" onClick={()=>setEditingPrac(null)}>Anuluj</Btn>
+                  </div>
+                  <div style={{borderTop:`1px solid ${C.border}`,paddingTop:8,marginTop:4}}>
+                    <Btn small variant="danger" onClick={()=>deletePracownik(editingPrac)}>🗑 Usuń pracownicę</Btn>
+                  </div>
+                </div>
+              ):(
+                <>
+                  {limitU>0&&<div style={{background:Math.max(0,limitU-usedW)===0?"#fee2e2":Math.max(0,limitU-usedW)<=3?"#fef9c3":"#dcfce7",borderRadius:10,padding:"6px 10px",marginBottom:8,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+                    <span style={{fontSize:12,color:C.muted}}>🌴 Wypoczynkowy</span>
+                    <span style={{fontWeight:800,fontSize:16,color:Math.max(0,limitU-usedW)===0?"#ef4444":Math.max(0,limitU-usedW)<=3?"#b45309":"#16a34a"}}>
+                      {Math.max(0,limitU-usedW)}<span style={{fontWeight:400,fontSize:12,color:C.muted}}>/{limitU}</span>
+                    </span>
+                  </div>}
+                  {limitZ>0&&<div style={{background:Math.max(0,limitZ-usedZ)===0?"#fee2e2":"#fef9c3",borderRadius:10,padding:"6px 10px",marginBottom:8,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+                    <span style={{fontSize:12,color:C.muted}}>📅 Zaległy</span>
+                    <span style={{fontWeight:800,fontSize:16,color:Math.max(0,limitZ-usedZ)===0?"#ef4444":"#d97706"}}>
+                      {Math.max(0,limitZ-usedZ)}<span style={{fontWeight:400,fontSize:12,color:C.muted}}>/{limitZ}</span>
+                    </span>
+                  </div>}
+                  {limitD>0&&<div style={{background:Math.max(0,limitD-usedD)===0?"#fee2e2":"#f5f3ff",borderRadius:10,padding:"6px 10px",marginBottom:8,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+                    <span style={{fontSize:12,color:C.muted}}>👶 Zdrowe dziecko</span>
+                    <span style={{fontWeight:800,fontSize:16,color:Math.max(0,limitD-usedD)===0?"#ef4444":"#7c3aed"}}>
+                      {Math.max(0,limitD-usedD)}<span style={{fontWeight:400,fontSize:12,color:C.muted}}>/{limitD}</span>
+                    </span>
+                  </div>}
+                  {l4Days>0&&(
+                    <div style={{marginTop:6,background:L4_COLOR.bg,borderRadius:8,padding:"6px 10px",
+                      display:"flex",justifyContent:"space-between",fontSize:12,color:L4_COLOR.text}}>
+                      <span>🤒 L4 {rok}</span>
+                      <b>{l4Days} dni kal.</b>
+                    </div>
+                  )}
+                  {satHolidayLimit>0&&(
+                    <div style={{marginTop:6,background:"#f0fdf4",borderRadius:8,padding:"6px 10px",
+                      display:"flex",justifyContent:"space-between",fontSize:12,color:"#166534",border:"1px solid #bbf7d0"}}>
+                      <span>🗓️ Odbiór za święto</span>
+                      <b>{usedOdbior}/{satHolidayLimit} dni</b>
+                    </div>
+                  )}
+                </>
+              )}
+            </Card>
+          );
+        })}
+      </div>
+
+      <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
+        <button style={tabStyle("lista")} onClick={()=>setTab("lista")}>Wnioski</button>
+        <button style={tabStyle("zbiorczy")} onClick={()=>setTab("zbiorczy")}>📅 Zbiorczy</button>
+        <button style={tabStyle("kalendarz")} onClick={()=>setTab("kalendarz")}>Kalendarz</button>
+        <button style={{...tabStyle("dokumenty"),position:"relative"}} onClick={()=>setTab("dokumenty")}>
+          📂 Dokumenty
+          {(()=>{const alerty=dokumenty.filter(d=>d.data_do&&daysUntil(d.data_do)<=60);
+            return alerty.length>0?<span style={{position:"absolute",top:-4,right:-4,background:"#ef4444",color:"#fff",
+              borderRadius:99,fontSize:10,fontWeight:700,padding:"1px 5px",lineHeight:"14px"}}>{alerty.length}</span>:null;
+          })()}
+        </button>
+      </div>
+
+      {tab==="lista"&&(
+        <Card>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16,flexWrap:"wrap",gap:10}}>
+            <h3 style={{margin:0,fontSize:15,color:C.text}}>Wszystkie wpisy</h3>
+            <select value={filterPrac} onChange={e=>setFilterPrac(e.target.value)} style={{...inp,padding:"6px 10px",fontSize:13}}>
+              <option value="wszystcy">Wszyscy pracownicy</option>
+              {pracBezAdmin.map(p=><option key={p.id} value={p.id}>{p.imie}</option>)}
+            </select>
+          </div>
+          {sorted.length===0?<div style={{color:C.muted,textAlign:"center",padding:"24px 0"}}>Brak wpisów.</div>:(
+            <div style={{display:"flex",flexDirection:"column",gap:10}}>
+              {sorted.map(u=>{
+                const prac=pracownicy.find(p=>p.id===u.prac_id);
+                const isL4=u.rodzaj==="l4";
+                const isDziecko=u.rodzaj==="dziecko";
+                const days=isL4?Math.round((parseDate(u.do)-parseDate(u.od))/(1000*60*60*24))+1:countWorkdays(parseDate(u.od),parseDate(u.do));
+                const rowBg=isL4?L4_COLOR.bg:isDziecko?DZIECKO_COLOR.bg:C.bg;
+                const rowColor=isL4?L4_COLOR.text:isDziecko?DZIECKO_COLOR.text:C.text;
+                return (
+                  <div key={u.id} style={{display:"flex",alignItems:"center",justifyContent:"space-between",
+                    padding:"12px 16px",background:rowBg,borderRadius:10,flexWrap:"wrap",gap:8}}>
+                    <div>
+                      <div style={{fontWeight:600,fontSize:14,color:rowColor}}>{prac?.imie||"?"} · {u.od} → {u.do}</div>
+                      <div style={{fontSize:12,color:C.muted,marginTop:2}}>
+                        {days} dni {isL4?"kalendarzowych":"roboczych"} · {RODZAJ_LABEL[u.rodzaj||"wypoczynkowy"]}
+                      </div>
+                    </div>
+                    <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
+                      <Badge status={u.status} rodzaj={u.rodzaj}/>
+                      {!isL4&&!isDziecko&&u.status==="oczekujący"&&<>
+                        <Btn variant="secondary" small onClick={()=>changeStatus(u.id,"zatwierdzony")}>✓ Zatwierdź</Btn>
+                        <Btn variant="danger" small onClick={()=>changeStatus(u.id,"odrzucony")}>✗ Odrzuć</Btn>
+                      </>}
+                      {isDziecko&&u.status==="oczekujący"&&<>
+                        <Btn variant="purple" small onClick={()=>changeStatus(u.id,"zatwierdzony")}>✓ Zatwierdź</Btn>
+                        <Btn variant="danger" small onClick={()=>changeStatus(u.id,"odrzucony")}>✗ Odrzuć</Btn>
+                      </>}
+                      <Btn variant="secondary" small onClick={()=>{setEditingLeave(u);setPanel(null);window.scrollTo({top:0,behavior:"smooth"});}}>✏️</Btn>
+                      <Btn variant="danger" small onClick={()=>deleteLeave(u.id)}>🗑</Btn>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </Card>
+      )}
+
+      {tab==="zbiorczy"&&(
+        <Card>
+          <CalendarZbiorczy urlopy={urlopy} pracownicy={pracownicy}
+            year={calYear} month={calMonth} setMonth={setCalMonth} setYear={setCalYear}/>
+        </Card>
+      )}
+
+      {tab==="kalendarz"&&(
+        <Card>
+          <div style={{marginBottom:12}}>
+            <select value={filterPrac} onChange={e=>setFilterPrac(e.target.value)}
+              style={{border:`1px solid ${C.border}`,borderRadius:8,padding:"6px 10px",fontSize:13,fontFamily:"inherit",color:C.text}}>
+              <option value="wszystcy">Wszyscy pracownicy</option>
+              {pracBezAdmin.map(p=><option key={p.id} value={p.id}>{p.imie}</option>)}
+            </select>
+          </div>
+          <Calendar urlopy={allLeaves} pracId={filterPrac==="wszystcy"?null:Number(filterPrac)}
+            year={calYear} month={calMonth} setMonth={setCalMonth} setYear={setCalYear}/>
+        </Card>
+      )}
+
+      {tab==="dokumenty"&&(
+        <DokumentyView pracownicy={pracownicy} dokumenty={dokumenty} reload={reload}/>
+      )}
+    </div>
+  );
+}
+
+// ─── Dokumenty kadrowe ───────────────────────────────────────────────────────
+
+const DOK_TYPY = [
+  {value:"medycyna_pracy", label:"🩺 Medycyna pracy", color:"#dbeafe", text:"#1e40af", border:"#93c5fd"},
+  {value:"pierwsza_pomoc", label:"🚑 Pierwsza pomoc", color:"#dcfce7", text:"#166534", border:"#86efac"},
+  {value:"bhp",            label:"🦺 Szkolenie BHP",  color:"#fef9c3", text:"#713f12", border:"#fde047"},
+  {value:"umowa",          label:"📋 Umowa o pracę",  color:"#ede9fe", text:"#5b21b6", border:"#c4b5fd"},
+];
+const RODZAJE_UMOWY = [
+  {value:"na_czas_okreslony",   label:"Na czas określony"},
+  {value:"na_czas_nieokreslony",label:"Na czas nieokreślony"},
+  {value:"zlecenie",            label:"Umowa zlecenie"},
+  {value:"dzielo",              label:"Umowa o dzieło"},
+  {value:"probna",              label:"Okres próbny"},
+];
+const DOK_TYP_MAP = Object.fromEntries(DOK_TYPY.map(t=>[t.value,t]));
+const UMOWA_LABEL = Object.fromEntries(RODZAJE_UMOWY.map(r=>[r.value,r.label]));
+
+function daysUntil(dateStr){
+  if(!dateStr) return null;
+  const d = new Date(dateStr+"T00:00:00");
+  const today = new Date(); today.setHours(0,0,0,0);
+  return Math.round((d-today)/(1000*60*60*24));
+}
+
+function ExpiryBadge({data_do}){
+  if(!data_do) return <span style={{fontSize:11,color:"#16a34a",fontWeight:600}}>bezterminowe</span>;
+  const days = daysUntil(data_do);
+  if(days < 0) return <span style={{fontSize:11,color:"#b91c1c",fontWeight:700,background:"#fee2e2",padding:"2px 7px",borderRadius:99}}>⚠ wygasłe {Math.abs(days)} dni temu</span>;
+  if(days <= 30) return <span style={{fontSize:11,color:"#b45309",fontWeight:700,background:"#fef9c3",padding:"2px 7px",borderRadius:99}}>⚡ wygasa za {days} dni</span>;
+  if(days <= 90) return <span style={{fontSize:11,color:"#d97706",fontWeight:600}}>{data_do} (za {days} dni)</span>;
+  return <span style={{fontSize:11,color:"#16a34a",fontWeight:600}}>{data_do}</span>;
+}
+
+function DokumentForm({pracownicy, onSave, onCancel, editData, saving}){
+  const [pracId, setPracId]=useState(editData?String(editData.prac_id):pracownicy[0]?.id?""+pracownicy[0].id:"");
+  const [typ, setTyp]=useState(editData?.typ||"medycyna_pracy");
+  const [dataOd, setDataOd]=useState(editData?.data_od||"");
+  const [dataDo, setDateDo]=useState(editData?.data_do||"");
+  const [bezterminowe, setBezterminowe]=useState(editData?!editData.data_do:false);
+  const [rodzajUmowy, setRodzajUmowy]=useState(editData?.rodzaj_umowy||"na_czas_okreslony");
+  const [uwagi, setUwagi]=useState(editData?.uwagi||"");
+  const inp={border:`1px solid ${C.border}`,borderRadius:8,padding:"8px 12px",fontSize:14,
+    width:"100%",boxSizing:"border-box",fontFamily:"inherit",outline:"none",color:C.text};
+  const submit=()=>{
+    if(!pracId||!dataOd) return alert("Wypełnij pracownicę i datę od.");
+    onSave({
+      prac_id:Number(pracId), typ, data_od:dataOd,
+      data_do: bezterminowe||typ==="medycyna_pracy"&&!dataDo?null:(dataDo||null),
+      rodzaj_umowy: typ==="umowa"?rodzajUmowy:null,
+      uwagi:uwagi||null,
+    });
+  };
+  return (
+    <div style={{display:"flex",flexDirection:"column",gap:12}}>
+      <h3 style={{margin:0,fontSize:15,color:C.text}}>{editData?"✏️ Edytuj dokument":"+ Nowy dokument"}</h3>
+      <div>
+        <label style={{fontSize:12,color:C.muted,display:"block",marginBottom:3}}>Pracownica</label>
+        <select value={pracId} onChange={e=>setPracId(e.target.value)} style={inp}>
+          {pracownicy.map(p=><option key={p.id} value={p.id}>{p.imie}</option>)}
+        </select>
+      </div>
+      <div>
+        <label style={{fontSize:12,color:C.muted,display:"block",marginBottom:3}}>Rodzaj</label>
+        <select value={typ} onChange={e=>setTyp(e.target.value)} style={inp}>
+          {DOK_TYPY.map(t=><option key={t.value} value={t.value}>{t.label}</option>)}
+        </select>
+      </div>
+      {typ==="umowa"&&(
+        <div>
+          <label style={{fontSize:12,color:C.muted,display:"block",marginBottom:3}}>Rodzaj umowy</label>
+          <select value={rodzajUmowy} onChange={e=>setRodzajUmowy(e.target.value)} style={inp}>
+            {RODZAJE_UMOWY.map(r=><option key={r.value} value={r.value}>{r.label}</option>)}
+          </select>
+        </div>
+      )}
+      <div style={{display:"flex",gap:12,flexWrap:"wrap"}}>
+        <div style={{flex:1,minWidth:130}}>
+          <label style={{fontSize:12,color:C.muted,display:"block",marginBottom:3}}>
+            {typ==="umowa"?"Data zawarcia":"Data wydania / od"}
+          </label>
+          <input type="date" value={dataOd} onChange={e=>setDataOd(e.target.value)} style={inp}/>
+        </div>
+        {!(typ==="umowa"&&rodzajUmowy==="na_czas_nieokreslony")&&(
+          <div style={{flex:1,minWidth:130}}>
+            <label style={{fontSize:12,color:C.muted,display:"block",marginBottom:3}}>
+              {typ==="umowa"?"Data końca umowy":"Ważna do"}
+            </label>
+            <input type="date" value={bezterminowe?"":dataDo} onChange={e=>setDateDo(e.target.value)}
+              disabled={bezterminowe} style={{...inp,opacity:bezterminowe?0.4:1}}/>
+            {typ!=="umowa"&&(
+              <label style={{display:"flex",alignItems:"center",gap:6,marginTop:5,fontSize:12,color:C.muted,cursor:"pointer"}}>
+                <input type="checkbox" checked={bezterminowe} onChange={e=>setBezterminowe(e.target.checked)}/>
+                Bezterminowe
+              </label>
+            )}
+          </div>
+        )}
+      </div>
+      <div>
+        <label style={{fontSize:12,color:C.muted,display:"block",marginBottom:3}}>Uwagi (opcjonalnie)</label>
+        <input type="text" value={uwagi} onChange={e=>setUwagi(e.target.value)} style={inp} placeholder="np. wystawione przez dr. Kowalskiego"/>
+      </div>
+      <div style={{display:"flex",gap:10}}>
+        <Btn onClick={submit} disabled={saving}>{saving?"Zapisywanie...":"Zapisz"}</Btn>
+        <Btn variant="secondary" onClick={onCancel}>Anuluj</Btn>
+      </div>
+    </div>
+  );
+}
+
+function DokumentyView({pracownicy, dokumenty, reload}){
+  const [showForm, setShowForm]=useState(false);
+  const [editingDoc, setEditingDoc]=useState(null);
+  const [saving, setSaving]=useState(false);
+  const [filterTyp, setFilterTyp]=useState("wszystkie");
+  const [filterPrac, setFilterPrac]=useState("wszystcy");
+  const pracBezAdmin=pracownicy.filter(p=>p.rola!=="admin");
+
+  // Alerty: dokumenty wygasłe lub wygasające w ciągu 60 dni
+  const alerty=dokumenty.filter(d=>{
+    if(!d.data_do) return false;
+    const days=daysUntil(d.data_do);
+    return days<=60;
+  }).sort((a,b)=>daysUntil(a.data_do)-daysUntil(b.data_do));
+
+  const filtered=dokumenty.filter(d=>{
+    const typOk=filterTyp==="wszystkie"||d.typ===filterTyp;
+    const pracOk=filterPrac==="wszystcy"||Number(d.prac_id)===Number(filterPrac);
+    return typOk&&pracOk;
+  });
+
+  // Grupuj po pracowniku dla widoku kart
+  const byPrac={};
+  pracBezAdmin.forEach(p=>{ byPrac[p.id]=filtered.filter(d=>d.prac_id===p.id); });
+
+  const saveDoc=async(data)=>{
+    setSaving(true);
+    try{
+      if(editingDoc){ await db.updateDokument(editingDoc.id,data); }
+      else { await db.addDokument(data); }
+      await reload(); setShowForm(false); setEditingDoc(null);
+    }catch(e){alert("Błąd: "+e.message);}
+    setSaving(false);
+  };
+  const deleteDoc=async(id)=>{
+    if(!confirm("Usunąć wpis?")) return;
+    try{await db.deleteDokument(id);await reload();}catch(e){alert("Błąd: "+e.message);}
+  };
+
+  const inp={border:`1px solid ${C.border}`,borderRadius:8,padding:"6px 10px",fontSize:13,fontFamily:"inherit",color:C.text};
+
+  return (
+    <div style={{display:"flex",flexDirection:"column",gap:16}}>
+      {/* Alerty */}
+      {alerty.length>0&&(
+        <Card style={{background:"#fffbeb",border:"1px solid #fde68a",padding:16}}>
+          <div style={{fontWeight:700,fontSize:14,color:"#92400e",marginBottom:10}}>⚠️ Dokumenty wymagające uwagi ({alerty.length})</div>
+          <div style={{display:"flex",flexDirection:"column",gap:6}}>
+            {alerty.map(d=>{
+              const prac=pracownicy.find(p=>p.id===d.prac_id);
+              const typ=DOK_TYP_MAP[d.typ];
+              const days=daysUntil(d.data_do);
+              return (
+                <div key={d.id} style={{display:"flex",alignItems:"center",justifyContent:"space-between",
+                  background:"#fff",borderRadius:8,padding:"8px 12px",border:`1px solid ${days<0?"#fca5a5":"#fde68a"}`}}>
+                  <span style={{fontSize:13,color:C.text}}><b>{prac?.imie||"?"}</b> · {typ?.label||d.typ}</span>
+                  <ExpiryBadge data_do={d.data_do}/>
+                </div>
+              );
+            })}
+          </div>
+        </Card>
+      )}
+
+      {/* Panel dodawania */}
+      <Card>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:(showForm||editingDoc)?16:0}}>
+          <div style={{fontWeight:700,fontSize:15,color:C.text}}>📂 Dokumenty kadrowe</div>
+          {!showForm&&!editingDoc&&(
+            <Btn small onClick={()=>setShowForm(true)}>+ Dodaj dokument</Btn>
+          )}
+        </div>
+        {(showForm)&&(
+          <DokumentForm pracownicy={pracBezAdmin} onSave={saveDoc} onCancel={()=>setShowForm(false)} saving={saving}/>
+        )}
+        {editingDoc&&(
+          <DokumentForm pracownicy={pracBezAdmin} onSave={saveDoc}
+            onCancel={()=>setEditingDoc(null)} editData={editingDoc} saving={saving}/>
+        )}
+      </Card>
+
+      {/* Filtry */}
+      <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
+        <select value={filterPrac} onChange={e=>setFilterPrac(e.target.value)} style={inp}>
+          <option value="wszystcy">Wszystkie pracownice</option>
+          {pracBezAdmin.map(p=><option key={p.id} value={p.id}>{p.imie}</option>)}
+        </select>
+        <select value={filterTyp} onChange={e=>setFilterTyp(e.target.value)} style={inp}>
+          <option value="wszystkie">Wszystkie rodzaje</option>
+          {DOK_TYPY.map(t=><option key={t.value} value={t.value}>{t.label}</option>)}
+        </select>
+      </div>
+
+      {/* Karty pracownic */}
+      {pracBezAdmin.filter(p=>filterPrac==="wszystcy"||Number(p.id)===Number(filterPrac)).map(p=>{
+        const docs=byPrac[p.id]||[];
+        if(docs.length===0&&filterTyp!=="wszystkie") return null;
+        return (
+          <Card key={p.id} style={{padding:16}}>
+            <div style={{fontWeight:700,fontSize:14,color:C.text,marginBottom:10}}>{p.imie}</div>
+            {docs.length===0?(
+              <div style={{color:C.muted,fontSize:13}}>Brak dokumentów.</div>
+            ):(
+              <div style={{display:"flex",flexDirection:"column",gap:8}}>
+                {docs.map(d=>{
+                  const typ=DOK_TYP_MAP[d.typ]||{label:d.typ,color:"#f1f5f9",text:C.text,border:C.border};
+                  return (
+                    <div key={d.id} style={{display:"flex",alignItems:"center",justifyContent:"space-between",
+                      flexWrap:"wrap",gap:8,padding:"10px 12px",borderRadius:10,
+                      background:typ.color,border:`1px solid ${typ.border}`}}>
+                      <div>
+                        <div style={{fontWeight:600,fontSize:13,color:typ.text}}>{typ.label}
+                          {d.rodzaj_umowy&&<span style={{fontWeight:400,marginLeft:6,fontSize:12}}>({UMOWA_LABEL[d.rodzaj_umowy]||d.rodzaj_umowy})</span>}
+                        </div>
+                        <div style={{fontSize:12,color:C.muted,marginTop:2}}>
+                          od: {d.data_od}
+                          {d.data_do&&<span> · do: </span>}
+                          <ExpiryBadge data_do={d.data_do}/>
+                        </div>
+                        {d.uwagi&&<div style={{fontSize:11,color:C.muted,marginTop:1}}>{d.uwagi}</div>}
+                      </div>
+                      <div style={{display:"flex",gap:6}}>
+                        <Btn small variant="secondary" onClick={()=>{setEditingDoc(d);setShowForm(false);}}>✏️</Btn>
+                        <Btn small variant="danger" onClick={()=>deleteDoc(d.id)}>🗑</Btn>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </Card>
+        );
+      })}
+    </div>
+  );
+}
+
+function LoginScreen({pracownicy,onLogin}){
+  const [imieInput,setImieInput]=useState("");
+  const [pin,setPin]=useState("");
+  const [error,setError]=useState("");
+  const handleLogin=()=>{
+    const found=pracownicy.find(p=>p.imie.toLowerCase()===imieInput.trim().toLowerCase()&&p.pin===pin);
+    if(found){setError("");onLogin(found);}else setError("Nieprawidłowe imię lub PIN.");
+  };
+  const inp={border:`1px solid ${C.border}`,borderRadius:10,padding:"11px 16px",fontSize:15,
+    width:"100%",boxSizing:"border-box",fontFamily:"inherit",outline:"none",color:C.text,background:"#fff"};
+  return (
+    <div style={{minHeight:"100vh",background:C.bg,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}>
+      <div style={{width:"100%",maxWidth:380}}>
+        <div style={{textAlign:"center",marginBottom:32}}>
+          <div style={{width:56,height:56,background:C.primary,borderRadius:16,display:"flex",alignItems:"center",
+            justifyContent:"center",fontSize:28,margin:"0 auto 16px",boxShadow:`0 4px 16px ${C.primary}44`}}>🏖️</div>
+          <h1 style={{margin:"0 0 6px",fontSize:26,fontWeight:800,color:C.text}}>Urlopy</h1>
+          <p style={{margin:0,color:C.muted,fontSize:14}}>Zaloguj się, aby zarządzać urlopem</p>
+        </div>
+        <Card>
+          <div style={{display:"flex",flexDirection:"column",gap:16}}>
+            <div>
+              <label style={{fontSize:13,fontWeight:600,color:C.muted,display:"block",marginBottom:6}}>Imię i nazwisko</label>
+              <input type="text" placeholder="np. Katarzyna Godyńska" value={imieInput}
+                onChange={e=>setImieInput(e.target.value)} onKeyDown={e=>e.key==="Enter"&&handleLogin()} style={inp}/>
+            </div>
+            <div>
+              <label style={{fontSize:13,fontWeight:600,color:C.muted,display:"block",marginBottom:6}}>PIN</label>
+              <input type="password" placeholder="••••" value={pin}
+                onChange={e=>setPin(e.target.value.replace(/\D/,"").slice(0,6))}
+                onKeyDown={e=>e.key==="Enter"&&handleLogin()} style={inp} maxLength={6}/>
+            </div>
+            {error&&<div style={{background:"#fee2e2",color:"#b91c1c",borderRadius:8,padding:"8px 14px",fontSize:13}}>{error}</div>}
+            <Btn onClick={handleLogin}>Zaloguj się</Btn>
+          </div>
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+function App(){
+  const [rok,setRok]=useState(new Date().getFullYear());
+  const [pracownicy,setPracownicy]=useState([]);
+  const [urlopy,setUrlopy]=useState([]);
+  const [limity,setLimity]=useState([]);
+  const [dokumenty,setDokumenty]=useState([]);
+  const [user,setUser]=useState(null);
+  const [loading,setLoading]=useState(true);
+  const [dbError,setDbError]=useState(null);
+  const loadData=async()=>{
+    try{
+      const [p,u,l,d]=await Promise.all([db.getPracownicy(),db.getUrlopy(),db.getLimity(),db.getDokumenty()]);
+      setPracownicy(p||[]);setUrlopy(u||[]);setLimity(l||[]);setDokumenty(d||[]);setDbError(null);
+    }catch(e){setDbError("Nie można połączyć z bazą danych.");}
+    setLoading(false);
+  };
+  useEffect(()=>{loadData();},[]);
+  if(loading) return (
+    <div style={{minHeight:"100vh",background:C.bg,display:"flex",alignItems:"center",justifyContent:"center",flexDirection:"column",gap:16}}>
+      <Spinner/><div style={{color:C.muted,fontSize:14}}>Łączenie z bazą danych...</div>
+    </div>
+  );
+  if(dbError) return (
+    <div style={{minHeight:"100vh",background:C.bg,display:"flex",alignItems:"center",justifyContent:"center",padding:24}}>
+      <Card style={{maxWidth:480,textAlign:"center"}}>
+        <div style={{fontSize:40,marginBottom:16}}>⚠️</div>
+        <h2 style={{color:C.text,margin:"0 0 12px"}}>Błąd połączenia</h2>
+        <p style={{color:C.muted,fontSize:14,marginBottom:20}}>{dbError}</p>
+        <Btn onClick={loadData}>Spróbuj ponownie</Btn>
+      </Card>
+    </div>
+  );
+  if(!user) return <LoginScreen pracownicy={pracownicy} onLogin={setUser}/>;
+  return (
+    <div style={{minHeight:"100vh",background:C.bg}}>
+      <div style={{background:C.header,color:"#fff",padding:"0 24px",height:56,display:"flex",
+        alignItems:"center",justifyContent:"space-between",position:"sticky",top:0,zIndex:100,boxShadow:"0 2px 10px rgba(0,0,0,.2)"}}>
+        <div style={{display:"flex",alignItems:"center",gap:10}}>
+          <span style={{fontSize:20}}>🏖️</span>
+          <span style={{fontWeight:800,fontSize:16}}>Urlopy</span>
+        </div>
+        <div style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap"}}>
+          <div style={{display:"flex",alignItems:"center",gap:4,background:"rgba(255,255,255,.1)",borderRadius:8,padding:"3px 6px"}}>
+            <button onClick={()=>setRok(r=>r-1)} style={{background:"none",border:"none",color:"#fff",cursor:"pointer",fontSize:16,lineHeight:1,padding:"0 4px",fontFamily:"inherit"}}>‹</button>
+            <span style={{fontWeight:700,fontSize:14,color:"#fff",minWidth:36,textAlign:"center"}}>{rok}</span>
+            <button onClick={()=>setRok(r=>r+1)} style={{background:"none",border:"none",color:"#fff",cursor:"pointer",fontSize:16,lineHeight:1,padding:"0 4px",fontFamily:"inherit"}}>›</button>
+          </div>
+          <span style={{fontSize:13,color:"#a5b4fc"}}>{user.imie}</span>
+          <button onClick={()=>setUser(null)} style={{background:"rgba(255,255,255,.1)",border:"none",color:"#fff",
+            borderRadius:8,padding:"5px 12px",cursor:"pointer",fontSize:13,fontFamily:"inherit"}}>Wyloguj</button>
+        </div>
+      </div>
+      <div style={{maxWidth:800,margin:"0 auto",padding:"24px 16px"}}>
+        {user.rola==="admin"
+          ?<AdminView pracownicy={pracownicy} urlopy={urlopy} limity={limity} dokumenty={dokumenty} reload={loadData} rok={rok}/>
+          :<PracownikView user={user} urlopy={urlopy} limity={limity} reload={loadData} rok={rok}/>
+        }
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+  </script>
+</body>
+</html>
