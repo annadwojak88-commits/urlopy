@@ -645,6 +645,7 @@ function ObecnoscPanel({pracownicy,user,isAdmin}){
   const [rows,setRows]=useState(null);
   const [err,setErr]=useState("");
   const [monthSel,setMonth]=useState(null);
+  const [widok,setWidok]=useState("m");
   const [pid,setPid]=useState(isAdmin?(pracownicy.find(p=>p.id!==user.id)||{}).id:user.id);
   useEffect(()=>{
     let alive=true;
@@ -673,6 +674,30 @@ function ObecnoscPanel({pracownicy,user,isAdmin}){
   const diff=sum-normSum;
   const tile=(l,v,c)=>(<div style={{flex:"1 1 110px",background:C.bg,borderRadius:10,padding:"10px 12px"}}>
     <div style={{fontSize:11,color:C.muted}}>{l}</div><div style={{fontSize:18,fontWeight:700,color:c||C.text}}>{v}</div></div>);
+  const statFor=(id,m)=>{
+    const rs=(rows||[]).filter(r=>Number(r.prac_id)===Number(id)&&(m===null||new Date(r.data).getMonth()===m));
+    let d=0,h=0,nm=0,urlop=0,l4=0,opieka=0;
+    rs.forEach(r=>{
+      const mm=new Date(r.data).getMonth()+1;
+      const x=obcHours(r.wejscie,r.wyjscie);
+      if(x!==null){d++;h+=x;nm+=obcNorm(Number(id),mm);}
+      if(r.status==="urlop")urlop++;else if(r.status==="l4")l4++;else if(r.status==="opieka")opieka++;
+    });
+    return {d,h,nm,urlop,l4,opieka,diff:h-nm};
+  };
+  const th={padding:"6px 8px",textAlign:"left",color:C.muted,fontWeight:600};
+  const td={padding:"6px 8px",whiteSpace:"nowrap"};
+  const dcol=x=>x>=0?"#16a34a":"#dc2626";
+  const dtxt=x=>(x>=0?"+":"−")+obcFmt(Math.abs(x));
+  const yearRow=(label,st,key,bold)=>(
+    <tr key={key} style={{borderTop:"1px solid "+C.border,fontWeight:bold?700:400,background:bold?C.bg:"transparent"}}>
+      <td style={td}>{label}</td><td style={td}>{st.d}</td><td style={td}>{obcFmt(st.h)}</td><td style={td}>{obcFmt(st.nm)}</td>
+      <td style={{...td,color:dcol(st.diff),fontWeight:600}}>{dtxt(st.diff)}</td>
+      <td style={td}>{st.urlop||"—"}</td><td style={td}>{st.l4||"—"}</td><td style={td}>{st.opieka||"—"}</td>
+    </tr>);
+  const yearHead=(first)=>(<thead><tr>
+    <th style={th}>{first}</th><th style={th}>Dni</th><th style={th}>Godz.</th><th style={th}>Norma</th><th style={th}>Różnica</th>
+    <th style={th}>Urlop</th><th style={th}>L4</th><th style={th}>Opieka</th></tr></thead>);
   return (
     <Card>
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14,flexWrap:"wrap",gap:10}}>
@@ -681,14 +706,37 @@ function ObecnoscPanel({pracownicy,user,isAdmin}){
           {isAdmin&&<select value={pid} onChange={e=>setPid(Number(e.target.value))} style={{...inp,padding:"6px 10px",fontSize:13}}>
             {pracownicy.filter(p=>p.id!==user.id).map(p=><option key={p.id} value={p.id}>{p.imie}</option>)}
           </select>}
-          <select value={month} onChange={e=>setMonth(Number(e.target.value))} style={{...inp,padding:"6px 10px",fontSize:13}}>
+          <div style={{display:"flex",gap:4}}>
+            {[["m","Miesiąc"],["r","Cały rok"]].map(([k,l])=><button key={k} onClick={()=>setWidok(k)} style={{border:"none",borderRadius:8,padding:"6px 12px",fontSize:13,fontWeight:600,cursor:"pointer",fontFamily:"inherit",background:widok===k?C.primary:C.primaryLight,color:widok===k?"#fff":C.primary}}>{l}</button>)}
+          </div>
+          {widok==="m"&&<select value={month} onChange={e=>setMonth(Number(e.target.value))} style={{...inp,padding:"6px 10px",fontSize:13}}>
             {OBC_MONTHS.map((m,i)=><option key={i} value={i}>{m} 2026</option>)}
-          </select>
+          </select>}
         </div>
       </div>
       {err&&<div style={{color:"#dc2626",fontSize:13}}>Błąd wczytywania: {err}</div>}
       {rows===null&&!err&&<div style={{color:C.muted,textAlign:"center",padding:"24px 0"}}>Ładowanie…</div>}
-      {rows!==null&&<>
+      {rows!==null&&widok==="r"&&<>
+        <div style={{overflowX:"auto"}}>
+          <table style={{width:"100%",borderCollapse:"collapse",fontSize:13}}>
+            {yearHead("Miesiąc")}
+            <tbody>
+              {OBC_MONTHS.map((m,i)=>{const st=statFor(pid,i);return st.d+st.urlop+st.l4+st.opieka===0?null:yearRow(m,st,i);})}
+              {yearRow("Razem 2026",statFor(pid,null),"sum",true)}
+            </tbody>
+          </table>
+        </div>
+        {isAdmin&&<div style={{marginTop:18}}>
+          <div style={{fontSize:13,fontWeight:700,color:C.text,marginBottom:6}}>Wszystkie pracownice – cały rok</div>
+          <div style={{overflowX:"auto"}}>
+            <table style={{width:"100%",borderCollapse:"collapse",fontSize:13}}>
+              {yearHead("Pracownica")}
+              <tbody>{pracownicy.filter(p=>p.id!==user.id).map(p=>yearRow(p.imie,statFor(p.id,null),p.id))}</tbody>
+            </table>
+          </div>
+        </div>}
+      </>}
+      {rows!==null&&widok==="m"&&<>
         <div style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:14}}>
           {tile("Dni pracy",days)}{tile("Godziny",obcFmt(sum))}{tile("Norma",obcFmt(normSum))}
           {tile("Różnica",(diff>=0?"+":"−")+obcFmt(Math.abs(diff)),diff>=0?"#16a34a":"#dc2626")}
