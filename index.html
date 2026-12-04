@@ -826,17 +826,17 @@ function PracownikView({user,urlopy,limity,reload,rok}){
           {!showForm&&<Btn onClick={()=>setShowForm(true)}>+ Złóż wniosek</Btn>}
         </div>
         <div style={{marginTop:16,display:"flex",gap:8,flexWrap:"wrap"}}>
-          {limitU>0&&(
-            <div style={{flex:1,minWidth:100,background:Math.max(0,limitU-usedW)===0?"#fee2e2":Math.max(0,limitU-usedW)<=3?"#fef9c3":"#dcfce7",
+          {limitU0>0&&(
+            <div style={{flex:1,minWidth:100,background:Math.max(0,limitU0-Math.max(0,usedW-limitZ))===0?"#fee2e2":Math.max(0,limitU0-Math.max(0,usedW-limitZ))<=3?"#fef9c3":"#dcfce7",
               borderRadius:12,padding:"10px 14px",textAlign:"center"}}>
-              <div style={{fontSize:11,color:C.muted,marginBottom:2}}>🌴 Urlop {rok} (z zaległym)</div>
-              <div style={{fontSize:26,fontWeight:800,color:Math.max(0,limitU-usedW)===0?"#ef4444":Math.max(0,limitU-usedW)<=3?"#b45309":"#16a34a",lineHeight:1}}>
-                {Math.max(0,limitU-usedW)}
+              <div style={{fontSize:11,color:C.muted,marginBottom:2}}>🌴 Urlop wypoczynkowy {rok}</div>
+              <div style={{fontSize:26,fontWeight:800,color:Math.max(0,limitU0-Math.max(0,usedW-limitZ))===0?"#ef4444":Math.max(0,limitU0-Math.max(0,usedW-limitZ))<=3?"#b45309":"#16a34a",lineHeight:1}}>
+                {Math.max(0,limitU0-Math.max(0,usedW-limitZ))}
               </div>
-              <div style={{fontSize:11,color:C.muted,marginTop:2}}>z {limitU} dni</div>
+              <div style={{fontSize:11,color:C.muted,marginTop:2}}>z {limitU0} dni</div>
             </div>
           )}
-          {limitZ>0&&(
+          {true&&(
             <div style={{flex:"1 1 100%",minWidth:100,background:Math.max(0,limitZ-usedW)===0?"#fee2e2":Math.max(0,limitZ-usedW)<=3?"#fef9c3":"#fef3c7",
               borderRadius:12,padding:"10px 14px",textAlign:"center"}}>
               <div style={{fontSize:11,color:C.muted,marginBottom:2}}>📅 Zaległy z {rok-1}</div>
@@ -1192,13 +1192,13 @@ function AdminView({pracownicy,urlopy,limity,dokumenty,reload,rok}){
                 </div>
               ):(
                 <>
-                  {limitU>0&&<div style={{background:Math.max(0,limitU-usedW)===0?"#fee2e2":Math.max(0,limitU-usedW)<=3?"#fef9c3":"#dcfce7",borderRadius:10,padding:"6px 10px",marginBottom:8,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
-                    <span style={{fontSize:12,color:C.muted}}>🌴 Urlop {rok} (z zaległym)</span>
-                    <span style={{fontWeight:800,fontSize:16,color:Math.max(0,limitU-usedW)===0?"#ef4444":Math.max(0,limitU-usedW)<=3?"#b45309":"#16a34a"}}>
-                      {Math.max(0,limitU-usedW)}<span style={{fontWeight:400,fontSize:12,color:C.muted}}>/{limitU}</span>
+                  {limitU0>0&&<div style={{background:Math.max(0,limitU0-Math.max(0,usedW-limitZ))===0?"#fee2e2":Math.max(0,limitU0-Math.max(0,usedW-limitZ))<=3?"#fef9c3":"#dcfce7",borderRadius:10,padding:"6px 10px",marginBottom:8,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+                    <span style={{fontSize:12,color:C.muted}}>🌴 Urlop wypoczynkowy {rok}</span>
+                    <span style={{fontWeight:800,fontSize:16,color:Math.max(0,limitU0-Math.max(0,usedW-limitZ))===0?"#ef4444":Math.max(0,limitU0-Math.max(0,usedW-limitZ))<=3?"#b45309":"#16a34a"}}>
+                      {Math.max(0,limitU0-Math.max(0,usedW-limitZ))}<span style={{fontWeight:400,fontSize:12,color:C.muted}}>/{limitU0}</span>
                     </span>
                   </div>}
-                  {limitZ>0&&<div style={{background:Math.max(0,limitZ-usedW)===0?"#fee2e2":"#fef9c3",borderRadius:10,padding:"6px 10px",marginBottom:8,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+                  {true&&<div style={{background:Math.max(0,limitZ-usedW)===0?"#fee2e2":"#fef9c3",borderRadius:10,padding:"6px 10px",marginBottom:8,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
                     <span style={{fontSize:12,color:C.muted}}>📅 Zaległy z {rok-1}</span>
                     <span style={{fontWeight:800,fontSize:16,color:Math.max(0,limitZ-usedW)===0?"#ef4444":"#d97706"}}>
                       {Math.max(0,limitZ-usedW)}<span style={{fontWeight:400,fontSize:12,color:C.muted}}>/{limitZ}</span>
