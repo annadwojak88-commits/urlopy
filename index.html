@@ -622,6 +622,85 @@ function calcAutoZalegly(limity, urlopy, pracId, rok){
   return Math.max(0, limitPrev - usedPrev);
 }
 
+
+// ===== OBECNOŚĆ =====
+const OBC_STATUS={urlop:"Urlop",l4:"L4",opieka:"Opieka",wolne:"Wolne"};
+const OBC_MONTHS=["Styczeń","Luty","Marzec","Kwiecień","Maj","Czerwiec","Lipiec","Sierpień","Wrzesień","Październik","Listopad","Grudzień"];
+const OBC_DOW=["nd","pn","wt","śr","cz","pt","sb"];
+function obcNorm(pracId,month){
+  if(pracId===15)return month===8?8:5;
+  if(pracId===16)return month===8?10:4;
+  return 8;
+}
+function obcHours(w,y){
+  if(!w||!y)return null;
+  const [h1,m1]=w.split(":").map(Number),[h2,m2]=y.split(":").map(Number);
+  const d=(h2*60+m2)-(h1*60+m1);
+  return d>0?d/60:null;
+}
+const obcFmt=h=>{const t=Math.round(h*60);return Math.floor(t/60)+":"+String(t%60).padStart(2,"0");};
+function ObecnoscPanel({pracownicy,user,isAdmin}){
+  const inp={border:`1px solid ${C.border}`,borderRadius:8,fontFamily:"inherit",outline:"none",color:C.text,background:"#fff"};
+  const now=new Date();
+  const [rows,setRows]=useState(null);
+  const [err,setErr]=useState("");
+  const [month,setMonth]=useState(now.getMonth());
+  const [pid,setPid]=useState(isAdmin?(pracownicy.find(p=>p.id!==user.id)||{}).id:user.id);
+  useEffect(()=>{
+    let alive=true;
+    api("obecnosc?select=*&order=data&limit=5000").then(r=>{if(alive)setRows(r||[]);}).catch(e=>{if(alive)setErr(String(e.message||e));});
+    return()=>{alive=false;};
+  },[]);
+  const myRows=(rows||[]).filter(r=>Number(r.prac_id)===Number(pid)&&new Date(r.data).getMonth()===month);
+  const norm=obcNorm(Number(pid),month+1);
+  let days=0,sum=0;
+  myRows.forEach(r=>{const h=obcHours(r.wejscie,r.wyjscie);if(h!==null){days++;sum+=h;}});
+  const normSum=days*norm;
+  const diff=sum-normSum;
+  const tile=(l,v,c)=>(<div style={{flex:"1 1 110px",background:C.bg,borderRadius:10,padding:"10px 12px"}}>
+    <div style={{fontSize:11,color:C.muted}}>{l}</div><div style={{fontSize:18,fontWeight:700,color:c||C.text}}>{v}</div></div>);
+  return (
+    <Card>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14,flexWrap:"wrap",gap:10}}>
+        <h3 style={{margin:0,fontSize:15,color:C.text}}>{isAdmin?"🕒 Obecność pracowników":"🕒 Moja obecność"}</h3>
+        <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+          {isAdmin&&<select value={pid} onChange={e=>setPid(Number(e.target.value))} style={{...inp,padding:"6px 10px",fontSize:13}}>
+            {pracownicy.filter(p=>p.id!==user.id).map(p=><option key={p.id} value={p.id}>{p.imie}</option>)}
+          </select>}
+          <select value={month} onChange={e=>setMonth(Number(e.target.value))} style={{...inp,padding:"6px 10px",fontSize:13}}>
+            {OBC_MONTHS.map((m,i)=><option key={i} value={i}>{m} 2026</option>)}
+          </select>
+        </div>
+      </div>
+      {err&&<div style={{color:"#dc2626",fontSize:13}}>Błąd wczytywania: {err}</div>}
+      {rows===null&&!err&&<div style={{color:C.muted,textAlign:"center",padding:"24px 0"}}>Ładowanie…</div>}
+      {rows!==null&&<>
+        <div style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:14}}>
+          {tile("Dni pracy",days)}{tile("Godziny",obcFmt(sum))}{tile("Norma",obcFmt(normSum))}
+          {tile("Różnica",(diff>=0?"+":"−")+obcFmt(Math.abs(diff)),diff>=0?"#16a34a":"#dc2626")}
+        </div>
+        {myRows.length===0?<div style={{color:C.muted,textAlign:"center",padding:"20px 0"}}>Brak wpisów w tym miesiącu.</div>:(
+          <div style={{overflowX:"auto"}}>
+            <table style={{width:"100%",borderCollapse:"collapse",fontSize:13}}>
+              <thead><tr style={{color:C.muted,textAlign:"left"}}>
+                <th style={{padding:"6px 8px"}}>Data</th><th style={{padding:"6px 8px"}}>Wejście</th><th style={{padding:"6px 8px"}}>Wyjście</th><th style={{padding:"6px 8px"}}>Godz.</th>
+              </tr></thead>
+              <tbody>{myRows.map(r=>{
+                const d=new Date(r.data);const h=obcHours(r.wejscie,r.wyjscie);
+                const we=d.getDay()===0||d.getDay()===6;
+                return <tr key={r.id} style={{borderTop:"1px solid "+C.border,background:we?C.bg:"transparent"}}>
+                  <td style={{padding:"6px 8px",whiteSpace:"nowrap"}}>{r.data.slice(8)}.{r.data.slice(5,7)} <span style={{color:C.muted}}>{OBC_DOW[d.getDay()]}</span></td>
+                  {r.status?<td colSpan={3} style={{padding:"6px 8px",fontWeight:600}}>{OBC_STATUS[r.status]||r.status}</td>:<>
+                    <td style={{padding:"6px 8px"}}>{r.wejscie||"—"}</td><td style={{padding:"6px 8px"}}>{r.wyjscie||"—"}</td>
+                    <td style={{padding:"6px 8px"}}>{h!==null?obcFmt(h):"—"}</td></>}
+                </tr>;})}</tbody>
+            </table>
+          </div>)}
+      </>}
+    </Card>
+  );
+}
+
 function PracownikView({user,urlopy,limity,reload,rok}){
   const [calMonth,setCalMonth]=useState(new Date().getMonth());
   const [calYear,setCalYear]=useState(rok);
@@ -761,7 +840,10 @@ function PracownikView({user,urlopy,limity,reload,rok}){
         <button style={tabStyle("lista")} onClick={()=>setTab("lista")}>Urlopy</button>
         <button style={tabStyle("l4")} onClick={()=>setTab("l4")}>L4</button>
         <button style={tabStyle("kalendarz")} onClick={()=>setTab("kalendarz")}>Kalendarz</button>
+        <button style={tabStyle("obecnosc")} onClick={()=>setTab("obecnosc")}>🕒 Moja obecność</button>
       </div>
+
+      {tab==="obecnosc"&&<ObecnoscPanel pracownicy={[user]} user={user} isAdmin={false}/>}
 
       {tab==="lista"&&(
         <Card>
@@ -1088,6 +1170,7 @@ function AdminView({pracownicy,urlopy,limity,dokumenty,reload,rok}){
         <button style={tabStyle("lista")} onClick={()=>setTab("lista")}>Wnioski</button>
         <button style={tabStyle("zbiorczy")} onClick={()=>setTab("zbiorczy")}>📅 Zbiorczy</button>
         <button style={tabStyle("kalendarz")} onClick={()=>setTab("kalendarz")}>Kalendarz</button>
+        <button style={tabStyle("obecnosc")} onClick={()=>setTab("obecnosc")}>🕒 Obecność</button>
         <button style={{...tabStyle("dokumenty"),position:"relative"}} onClick={()=>setTab("dokumenty")}>
           📂 Dokumenty
           {(()=>{const alerty=dokumenty.filter(d=>d.data_do&&daysUntil(d.data_do)<=60);
@@ -1165,6 +1248,8 @@ function AdminView({pracownicy,urlopy,limity,dokumenty,reload,rok}){
             year={calYear} month={calMonth} setMonth={setCalMonth} setYear={setCalYear}/>
         </Card>
       )}
+
+      {tab==="obecnosc"&&<ObecnoscPanel pracownicy={pracownicy} user={user} isAdmin={true}/>}
 
       {tab==="dokumenty"&&(
         <DokumentyView pracownicy={pracownicy} dokumenty={dokumenty} reload={reload}/>
