@@ -1263,7 +1263,7 @@ function AdminView({pracownicy,urlopy,limity,dokumenty,reload,rok}){
         </Card>
       )}
 
-      {tab==="obecnosc"&&<ObecnoscPanel pracownicy={pracownicy} user={user} isAdmin={true}/>}
+      {tab==="obecnosc"&&<ObecnoscPanel pracownicy={pracownicy} user={{id:20}} isAdmin={true}/>}
 
       {tab==="dokumenty"&&(
         <DokumentyView pracownicy={pracownicy} dokumenty={dokumenty} reload={reload}/>
