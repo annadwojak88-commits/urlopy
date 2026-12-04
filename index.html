@@ -644,13 +644,27 @@ function ObecnoscPanel({pracownicy,user,isAdmin}){
   const now=new Date();
   const [rows,setRows]=useState(null);
   const [err,setErr]=useState("");
-  const [month,setMonth]=useState(now.getMonth());
+  const [monthSel,setMonth]=useState(null);
   const [pid,setPid]=useState(isAdmin?(pracownicy.find(p=>p.id!==user.id)||{}).id:user.id);
   useEffect(()=>{
     let alive=true;
-    api("obecnosc?select=*&order=data&limit=5000").then(r=>{if(alive)setRows(r||[]);}).catch(e=>{if(alive)setErr(String(e.message||e));});
+    (async()=>{
+      try{
+        let all=[],off=0;
+        const flt=isAdmin?"":"&prac_id=eq."+user.id;
+        for(;;){
+          const r=await api("obecnosc?select=*&order=data&limit=1000&offset="+off+flt)||[];
+          all=all.concat(r);
+          if(r.length<1000)break;
+          off+=1000;
+        }
+        if(alive)setRows(all);
+      }catch(e){if(alive)setErr(String(e.message||e));}
+    })();
     return()=>{alive=false;};
   },[]);
+  const lastMonth=(rows||[]).filter(r=>Number(r.prac_id)===Number(pid)).reduce((m,r)=>Math.max(m,new Date(r.data).getMonth()),-1);
+  const month=monthSel!==null?monthSel:(lastMonth>=0?lastMonth:now.getMonth());
   const myRows=(rows||[]).filter(r=>Number(r.prac_id)===Number(pid)&&new Date(r.data).getMonth()===month);
   const norm=obcNorm(Number(pid),month+1);
   let days=0,sum=0;
