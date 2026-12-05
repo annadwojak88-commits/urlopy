@@ -72,14 +72,14 @@ function getPolishHolidays(year) {
   const easter=new Date(year,month-1,day);
   const easterMonday=new Date(easter);easterMonday.setDate(easter.getDate()+1);
   const corpusChristi=new Date(easter);corpusChristi.setDate(easter.getDate()+60);
-  const s=d=>d.toISOString().split("T")[0];
+  const s=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
 
   // Wszystkie ustawowe święta
   const allHolidays=[
     `${year}-01-01`,`${year}-01-06`,
     `${year}-05-01`,`${year}-05-03`,
     `${year}-08-15`,`${year}-11-01`,`${year}-11-11`,
-    `${year}-12-25`,`${year}-12-26`,
+    `${year}-12-25`,`${year}-12-26`,...(year>=2025?[`${year}-12-24`]:[]),
     s(easter),s(easterMonday),s(corpusChristi)
   ];
 
@@ -97,7 +97,7 @@ function countWorkdays(od,doDate){
   let count=0;const cur=new Date(od);
   const h1=getPolishHolidays(od.getFullYear()),h2=getPolishHolidays(od.getFullYear()+1);
   while(cur<=doDate){
-    const d=cur.getDay(),str=cur.toISOString().split("T")[0];
+    const d=cur.getDay(),str=cur.getFullYear()+"-"+String(cur.getMonth()+1).padStart(2,"0")+"-"+String(cur.getDate()).padStart(2,"0");
     if(d!==0&&d!==6&&!h1.has(str)&&!h2.has(str)) count++;
     cur.setDate(cur.getDate()+1);
   }
@@ -138,12 +138,12 @@ function getSaturdayHolidaysCount(year){
   const easter=new Date(year,month-1,day);
   const easterMonday=new Date(easter);easterMonday.setDate(easter.getDate()+1);
   const corpusChristi=new Date(easter);corpusChristi.setDate(easter.getDate()+60);
-  const s=d=>d.toISOString().split("T")[0];
+  const s=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
   const allHolidays=[
     `${year}-01-01`,`${year}-01-06`,
     `${year}-05-01`,`${year}-05-03`,
     `${year}-08-15`,`${year}-11-01`,`${year}-11-11`,
-    `${year}-12-25`,`${year}-12-26`,
+    `${year}-12-25`,`${year}-12-26`,...(year>=2025?[`${year}-12-24`]:[]),
     s(easter),s(easterMonday),s(corpusChristi)
   ];
   // Zbieramy unikalne soboty z listą świąt — każda sobota = 1 dzień wolny do odebrania
@@ -167,7 +167,7 @@ function getSaturdayHolidaysList(year){
   const easter=new Date(year,month-1,day);
   const easterMonday=new Date(easter);easterMonday.setDate(easter.getDate()+1);
   const corpusChristi=new Date(easter);corpusChristi.setDate(easter.getDate()+60);
-  const s=d=>d.toISOString().split("T")[0];
+  const s=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
   const holidaysWithNames=[
     {date:`${year}-01-01`,name:"Nowy Rok"},
     {date:`${year}-01-06`,name:"Trzech Króli"},
@@ -177,7 +177,7 @@ function getSaturdayHolidaysList(year){
     {date:`${year}-11-01`,name:"Wszystkich Świętych"},
     {date:`${year}-11-11`,name:"Niepodległości"},
     {date:`${year}-12-25`,name:"Boże Narodzenie"},
-    {date:`${year}-12-26`,name:"2. dzień Bożego Narodzenia"},
+    {date:`${year}-12-26`,name:"2. dzień Bożego Narodzenia"},...(year>=2025?[{date:`${year}-12-24`,name:"Wigilia"}]:[]),
     {date:s(easter),name:"Wielkanoc"},
     {date:s(easterMonday),name:"Poniedziałek Wielkanocny"},
     {date:s(corpusChristi),name:"Boże Ciało"},
