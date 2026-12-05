@@ -91,6 +91,7 @@ function getPolishHolidays(year) {
   }));
 }
 
+function inYear(u,rok){return Number(String(u.od).slice(0,4))<=Number(rok)&&Number(String(u.do).slice(0,4))>=Number(rok);}
 function parseDate(str){return new Date(str+"T00:00:00");}
 
 function countWorkdays(od,doDate){
@@ -786,8 +787,8 @@ function PracownikView({user,urlopy,limity,reload,rok}){
   const l4Days=countL4Days(urlopy,user.id,rok);
   const satHolidayLimit=getSaturdayHolidaysCount(rok);
   const usedOdbior=usedDaysByRodzaj(urlopy,user.id,rok,["odbior_swiateczny"]);
-  const l4List=myLeaves.filter(u=>u.rodzaj==="l4");
-  const urlopyList=myLeaves.filter(u=>u.rodzaj!=="l4");
+  const l4List=myLeaves.filter(u=>u.rodzaj==="l4"&&inYear(u,rok));
+  const urlopyList=myLeaves.filter(u=>u.rodzaj!=="l4"&&inYear(u,rok));
 
   const addLeave=async(od,doD,rodzaj)=>{
     setSaving(true);
@@ -1050,7 +1051,7 @@ function AdminView({pracownicy,urlopy,limity,dokumenty,reload,rok}){
   };
 
   const allLeaves=filterPrac==="wszystcy"?urlopy:urlopy.filter(u=>u.prac_id===Number(filterPrac));
-  const sorted=[...allLeaves].sort((a,b)=>a.od.localeCompare(b.od));
+  const sorted=[...allLeaves].filter(u=>inYear(u,rok)).sort((a,b)=>a.od.localeCompare(b.od));
   const tabStyle=t=>({padding:"8px 18px",borderRadius:8,cursor:"pointer",fontWeight:600,fontSize:14,
     border:"none",fontFamily:"inherit",background:tab===t?C.primary:"transparent",color:tab===t?"#fff":C.muted});
   const inp={border:`1px solid ${C.border}`,borderRadius:8,padding:"8px 12px",fontSize:14,fontFamily:"inherit",outline:"none",color:C.text};
