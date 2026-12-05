@@ -628,9 +628,10 @@ function calcAutoZalegly(limity, urlopy, pracId, rok, depth){
 const OBC_STATUS={urlop:"Urlop",l4:"L4",opieka:"Opieka",wolne:"Wolne"};
 const OBC_MONTHS=["Styczeń","Luty","Marzec","Kwiecień","Maj","Czerwiec","Lipiec","Sierpień","Wrzesień","Październik","Listopad","Grudzień"];
 const OBC_DOW=["nd","pn","wt","śr","cz","pt","sb"];
-function obcNorm(pracId,month){
-  if(pracId===15)return month===8?8:5;
-  if(pracId===16)return month===8?10:4;
+function obcNorm(pracId,month,year){
+  const wrz2026=month===9&&Number(year||2026)===2026; // wrzesień 2026 był wyjątkiem
+  if(pracId===15)return wrz2026?8:5;
+  if(pracId===16)return wrz2026?10:4;
   return 8;
 }
 function obcHours(w,y){
@@ -670,7 +671,7 @@ function ObecnoscPanel({pracownicy,user,isAdmin,rok}){
   const lastMonth=(rowsY||[]).filter(r=>Number(r.prac_id)===Number(pid)).reduce((m,r)=>Math.max(m,new Date(r.data).getMonth()),-1);
   const month=monthSel!==null?monthSel:(lastMonth>=0?lastMonth:now.getMonth());
   const myRows=(rowsY||[]).filter(r=>Number(r.prac_id)===Number(pid)&&new Date(r.data).getMonth()===month);
-  const norm=obcNorm(Number(pid),month+1);
+  const norm=obcNorm(Number(pid),month+1,ROK);
   let days=0,sum=0;
   myRows.forEach(r=>{const h=obcHours(r.wejscie,r.wyjscie);if(h!==null){days++;sum+=h;}});
   const normSum=days*norm;
@@ -683,7 +684,7 @@ function ObecnoscPanel({pracownicy,user,isAdmin,rok}){
     rs.forEach(r=>{
       const mm=new Date(r.data).getMonth()+1;
       const x=obcHours(r.wejscie,r.wyjscie);
-      if(x!==null){d++;h+=x;nm+=obcNorm(Number(id),mm);}
+      if(x!==null){d++;h+=x;nm+=obcNorm(Number(id),mm,ROK);}
       if(r.status==="urlop")urlop++;else if(r.status==="l4")l4++;else if(r.status==="opieka")opieka++;
     });
     return {d,h,nm,urlop,l4,opieka,diff:h-nm};
