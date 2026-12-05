@@ -333,7 +333,7 @@ function Calendar({urlopy,pracId,year,month,setMonth,setYear}){
             fontSize:13,fontWeight:isToday||isHoliday?700:400}}>{day||""}</div>;
         })}
       </div>
-      <div style={{display:"flex",gap:12,marginTop:16,flexWrap:"wrap"}}><div style={{display:"flex",alignItems:"center",gap:5,fontSize:12}}><div style={{width:12,height:12,borderRadius:3,background:"#fee2e2",border:"1px solid #fca5a5"}}/><span style={{color:"#dc2626",fontWeight:600}}>Święto ustawowe</span></div>
+      <div style={{display:"flex",gap:12,marginTop:16,flexWrap:"wrap"}}>
         {Object.entries(STATUS_COLORS).map(([k,v])=>(
           <div key={k} style={{display:"flex",alignItems:"center",gap:5,fontSize:12}}>
             <div style={{width:12,height:12,borderRadius:3,background:v.bg,border:`1px solid ${v.border}`}}/>
@@ -348,10 +348,7 @@ function Calendar({urlopy,pracId,year,month,setMonth,setYear}){
           <div style={{width:12,height:12,borderRadius:3,background:DZIECKO_COLOR.bg,border:`1px solid ${DZIECKO_COLOR.border}`}}/>
           <span style={{color:C.muted}}>Na dziecko</span>
         </div>
-        <div style={{display:"flex",alignItems:"center",gap:5,fontSize:12}}>
-          <div style={{width:12,height:12,borderRadius:3,background:"#fef9c3",border:"2px solid #fde68a"}}/>
-          <span style={{color:C.muted}}>Święto</span>
-        </div>
+        <div style={{display:"flex",alignItems:"center",gap:5,fontSize:12}}><div style={{width:12,height:12,borderRadius:3,background:"#fee2e2",border:"1px solid #fca5a5"}}/><span style={{color:"#dc2626",fontWeight:600}}>Święto ustawowe</span></div>
       </div>
     </div>
   );
@@ -510,10 +507,7 @@ function CalendarZbiorczy({urlopy,pracownicy,year,month,setMonth,setYear}){
           <div style={{width:14,height:14,borderRadius:3,background:L4_COLOR.bg,border:`1px solid ${L4_COLOR.border}`}}/>
           <span style={{color:C.muted}}>L4</span>
         </div>
-        <div style={{display:"flex",alignItems:"center",gap:5,fontSize:12}}>
-          <div style={{width:12,height:12,borderRadius:3,background:"#fef9c3",border:"2px solid #fde68a"}}/>
-          <span style={{color:C.muted}}>Święto</span>
-        </div>
+        <div style={{display:"flex",alignItems:"center",gap:5,fontSize:12}}><div style={{width:12,height:12,borderRadius:3,background:"#fee2e2",border:"1px solid #fca5a5"}}/><span style={{color:"#dc2626",fontWeight:600}}>Święto ustawowe</span></div>
       </div>
     </div>
   );
