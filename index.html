@@ -640,10 +640,12 @@ function obcHours(w,y){
   return d>0?d/60:null;
 }
 const obcFmt=h=>{const t=Math.round(h*60);return Math.floor(t/60)+":"+String(t%60).padStart(2,"0");};
-function ObecnoscPanel({pracownicy,user,isAdmin}){
+function ObecnoscPanel({pracownicy,user,isAdmin,rok}){
   const inp={border:`1px solid ${C.border}`,borderRadius:8,fontFamily:"inherit",outline:"none",color:C.text,background:"#fff"};
   const now=new Date();
   const [rows,setRows]=useState(null);
+  const ROK=Number(rok)||new Date().getFullYear();
+  const rowsY=rows?rows.filter(r=>String(r.data).slice(0,4)===String(ROK)):null;
   const [err,setErr]=useState("");
   const [monthSel,setMonth]=useState(null);
   const [widok,setWidok]=useState("m");
@@ -665,9 +667,9 @@ function ObecnoscPanel({pracownicy,user,isAdmin}){
     })();
     return()=>{alive=false;};
   },[]);
-  const lastMonth=(rows||[]).filter(r=>Number(r.prac_id)===Number(pid)).reduce((m,r)=>Math.max(m,new Date(r.data).getMonth()),-1);
+  const lastMonth=(rowsY||[]).filter(r=>Number(r.prac_id)===Number(pid)).reduce((m,r)=>Math.max(m,new Date(r.data).getMonth()),-1);
   const month=monthSel!==null?monthSel:(lastMonth>=0?lastMonth:now.getMonth());
-  const myRows=(rows||[]).filter(r=>Number(r.prac_id)===Number(pid)&&new Date(r.data).getMonth()===month);
+  const myRows=(rowsY||[]).filter(r=>Number(r.prac_id)===Number(pid)&&new Date(r.data).getMonth()===month);
   const norm=obcNorm(Number(pid),month+1);
   let days=0,sum=0;
   myRows.forEach(r=>{const h=obcHours(r.wejscie,r.wyjscie);if(h!==null){days++;sum+=h;}});
@@ -676,7 +678,7 @@ function ObecnoscPanel({pracownicy,user,isAdmin}){
   const tile=(l,v,c)=>(<div style={{flex:"1 1 110px",background:C.bg,borderRadius:10,padding:"10px 12px"}}>
     <div style={{fontSize:11,color:C.muted}}>{l}</div><div style={{fontSize:18,fontWeight:700,color:c||C.text}}>{v}</div></div>);
   const statFor=(id,m)=>{
-    const rs=(rows||[]).filter(r=>Number(r.prac_id)===Number(id)&&(m===null||new Date(r.data).getMonth()===m));
+    const rs=(rowsY||[]).filter(r=>Number(r.prac_id)===Number(id)&&(m===null||new Date(r.data).getMonth()===m));
     let d=0,h=0,nm=0,urlop=0,l4=0,opieka=0;
     rs.forEach(r=>{
       const mm=new Date(r.data).getMonth()+1;
@@ -711,7 +713,7 @@ function ObecnoscPanel({pracownicy,user,isAdmin}){
             {[["m","Miesiąc"],["r","Cały rok"]].map(([k,l])=><button key={k} onClick={()=>setWidok(k)} style={{border:"none",borderRadius:8,padding:"6px 12px",fontSize:13,fontWeight:600,cursor:"pointer",fontFamily:"inherit",background:widok===k?C.primary:C.primaryLight,color:widok===k?"#fff":C.primary}}>{l}</button>)}
           </div>
           {widok==="m"&&<select value={month} onChange={e=>setMonth(Number(e.target.value))} style={{...inp,padding:"6px 10px",fontSize:13}}>
-            {OBC_MONTHS.map((m,i)=><option key={i} value={i}>{m} 2026</option>)}
+            {OBC_MONTHS.map((m,i)=><option key={i} value={i}>{m} {ROK}</option>)}
           </select>}
         </div>
       </div>
@@ -723,7 +725,7 @@ function ObecnoscPanel({pracownicy,user,isAdmin}){
             {yearHead("Miesiąc")}
             <tbody>
               {OBC_MONTHS.map((m,i)=>{const st=statFor(pid,i);return st.d+st.urlop+st.l4+st.opieka===0?null:yearRow(m,st,i);})}
-              {yearRow("Razem 2026",statFor(pid,null),"sum",true)}
+              {yearRow("Razem "+ROK,statFor(pid,null),"sum",true)}
             </tbody>
           </table>
         </div>
@@ -907,7 +909,7 @@ function PracownikView({user,urlopy,limity,reload,rok}){
         <button style={tabStyle("obecnosc")} onClick={()=>setTab("obecnosc")}>🕒 Moja obecność</button>
       </div>
 
-      {tab==="obecnosc"&&<ObecnoscPanel pracownicy={[user]} user={user} isAdmin={false}/>}
+      {tab==="obecnosc"&&<ObecnoscPanel pracownicy={[user]} user={user} isAdmin={false} rok={rok}/>}
 
       {tab==="lista"&&(
         <Card>
@@ -1315,7 +1317,7 @@ function AdminView({pracownicy,urlopy,limity,dokumenty,reload,rok}){
         </Card>
       )}
 
-      {tab==="obecnosc"&&<ObecnoscPanel pracownicy={pracownicy} user={{id:20}} isAdmin={true}/>}
+      {tab==="obecnosc"&&<ObecnoscPanel pracownicy={pracownicy} user={{id:20}} isAdmin={true} rok={rok}/>}
 
       {tab==="dokumenty"&&(
         <DokumentyView pracownicy={pracownicy} dokumenty={dokumenty} reload={reload}/>
