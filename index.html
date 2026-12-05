@@ -109,7 +109,7 @@ function usedDaysByRodzaj(urlopy,pracId,year,rodzaje){
     .filter(u=>u.prac_id===pracId&&u.status!=="odrzucony"&&rodzaje.includes(u.rodzaj||"wypoczynkowy"))
     .reduce((sum,u)=>{
       const od=parseDate(u.od),doD=parseDate(u.do);
-      if(od.getFullYear()===year||doD.getFullYear()===year) return sum+countWorkdays(od,doD);
+      if(od.getFullYear()<=year&&doD.getFullYear()>=year){const a=od.getFullYear()<year?new Date(year,0,1):od,b=doD.getFullYear()>year?new Date(year,11,31):doD;return sum+countWorkdays(a,b);}
       return sum;
     },0);
 }
@@ -606,20 +606,16 @@ function getLimitForYear(limity,pracId,rok,field,defaultVal){
 
 // Oblicza automatyczny limit zaległy dla danego roku:
 // = dni pozostałe z urlopu wypoczynkowego w roku poprzednim (max 26)
-function calcAutoZalegly(limity, urlopy, pracId, rok){
+function calcAutoZalegly(limity, urlopy, pracId, rok, depth){
+  depth = depth || 0; if(depth > 6) return 0;
   const prevRok = rok - 1;
-  const limitPrev = getLimitForYear(limity, pracId, prevRok, "limit_dni", 0);
-  if(limitPrev <= 0) return 0;
-  const usedPrev = urlopy
-    .filter(u => u.prac_id === pracId && u.status !== "odrzucony" &&
-      ["wypoczynkowy","na_zadanie"].includes(u.rodzaj||"wypoczynkowy"))
-    .reduce((sum,u)=>{
-      const od=parseDate(u.od),doD=parseDate(u.do);
-      if(od.getFullYear()===prevRok||doD.getFullYear()===prevRok)
-        return sum+countWorkdays(od,doD);
-      return sum;
-    },0);
-  return Math.max(0, limitPrev - usedPrev);
+  const row = limity.find(l => Number(l.prac_id) === Number(pracId) && Number(l.rok) === Number(prevRok));
+  const active = urlopy.some(u => Number(u.prac_id) === Number(pracId) && u.status !== "odrzucony" && (parseDate(u.od).getFullYear() <= prevRok && parseDate(u.do).getFullYear() >= prevRok));
+  if(!row && !active) return 0;
+  const limitPrev = row && row.limit_dni != null ? Number(row.limit_dni) : 26;
+  const zalPrev = row && row.limit_zalegly != null ? Number(row.limit_zalegly) : calcAutoZalegly(limity, urlopy, pracId, prevRok, depth + 1);
+  const usedPrev = usedDaysByRodzaj(urlopy, pracId, prevRok, ["wypoczynkowy","na_zadanie","zaległy"]);
+  return Math.max(0, limitPrev + zalPrev - usedPrev);
 }
 
 
@@ -1016,7 +1012,7 @@ function AdminView({pracownicy,urlopy,limity,dokumenty,reload,rok}){
     try{
       await db.setLimit(editingPrac.id, rok,
         Number(editingPrac.limit_urlopu)||26,
-        Number(editingPrac.limit_zalegly)||0,
+        (()=>{const st=getLimitForYear(limity,editingPrac.id,rok,"limit_zalegly",null);const au=calcAutoZalegly(limity,urlopy,editingPrac.id,rok);const v=Number(editingPrac.limit_zalegly)||0;return (st===null&&v===au)?null:v;})(),
         Number(editingPrac.limit_dziecko)||0
       );
       await reload();setEditingPrac(null);
