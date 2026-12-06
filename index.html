@@ -1794,7 +1794,8 @@ document.getElementById('pwa-x').onclick=function(){box.style.display='none';try
 window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();ev=e;if(!hidden()&&!standalone)box.style.display='flex';});
 document.getElementById('pwa-btn').onclick=function(){if(ev){ev.prompt();ev.userChoice.then(function(){box.style.display='none';ev=null;});}else{box.style.display='none';}};
 window.addEventListener('appinstalled',function(){box.style.display='none';try{localStorage.setItem(K,'1');}catch(e){}});
-var ios=/iphone|ipad|ipod/i.test(navigator.userAgent);
+var ios=/iphone|ipad|ipod/i.test(navigator.userAgent),andr=/android/i.test(navigator.userAgent);
+if(andr&&!standalone&&!hidden())setTimeout(function(){if(ev)return;document.getElementById('pwa-txt').innerHTML='W Chrome: menu <b>⋮</b> → <b>Zainstaluj aplikację</b> lub <b>Dodaj do ekranu głównego</b>. Jeśli otworzyłaś ją z innej aplikacji: najpierw ⋮ → <b>Otwórz w Chrome</b>.';document.getElementById('pwa-btn').style.display='none';box.style.display='flex';},4000);
 if(ios&&!standalone&&!hidden()){document.getElementById('pwa-txt').innerHTML='W Safari: przycisk <b>Udostępnij</b> → <b>Do ekranu początkowego</b>.';document.getElementById('pwa-btn').style.display='none';setTimeout(function(){box.style.display='flex';},1500);}
 })();
 </script>
